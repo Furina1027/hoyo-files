@@ -8,6 +8,8 @@ on:
   workflow_dispatch:
 
 permissions:
+  # actions: read — deploy-pages 需要查询本 run 的 github-pages artifact
+  actions: read
   contents: read
   pages: write
   id-token: write
