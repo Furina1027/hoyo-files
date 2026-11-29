@@ -48,17 +48,17 @@ jobs:
 
       - uses: actions/configure-pages@v5
 
-      - id: upload-artifact
-        uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
 
-      # 按名字查询 artifact 的 API 有秒级索引延迟 (实测 1s 内查询 Found 0),
-      # 直接传 artifact_id 走按 ID 精确读取, 不依赖索引
+      # 实测 upload 完成后 ~300ms 就查询 artifact 索引, 此时 API 尚未索引到 (Found 0),
+      # 等待索引生效后再部署
+      - name: wait for artifact indexing
+        run: sleep 20
+
       - uses: actions/deploy-pages@v4
         id: deployment
-        with:
-          artifact_id: ${{ steps.upload-artifact.outputs.artifact-id }}
 
       - name: output url
         run: echo "deployed ${{ steps.deployment.outputs.page_url }}"
