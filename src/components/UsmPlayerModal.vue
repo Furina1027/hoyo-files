@@ -8,6 +8,7 @@ import { downloadChunks } from '@/utils/chunk'
 import { fetchAndParseManifest } from '@/utils/manifest'
 import { decodeHcaToWav, getUsmStreamDecoder, parseWavPcm } from '@/utils/usm'
 import { decryptVideo, makeVideoMask, parseUsmChunks } from '@/utils/usm_demux'
+import { assembleUsmFromChunkData, decryptVideoStreamParts, muxH264PartsToMp4, muxVp9IvfToWebM } from '@/utils/usm_client_pipeline'
 import { useServerMode } from '@/utils/serverStatus'
 
 interface Props {
@@ -25,11 +26,17 @@ interface Props {
   localAvailable?: boolean
   /** 后端静默使用历史同源文件时，仍由前端保留原文件名显示。 */
   serverAlias?: boolean
+  /** 仓库内有 chunk 快照的最新版本 (静态部署的 chunk 兜底: 文件自身版本的
+   *  直链/快照可能已失效, 但文件通常仍在最新版本的 chunk 分发中) */
+  latestChunkVersion?: string | null
 }
 
 const props = defineProps<Props>()
 const emit = defineEmits<{ close: [] }>()
 const { isStatic } = useServerMode()
+
+/** chunk 版本兜底链: 文件自身命中版本 → 仓库最新快照版本 (静态部署老文件必备) */
+const effectiveChunkVersion = computed(() => props.bestChunkVersion ?? props.latestChunkVersion ?? null)
 
 /** 从 localStorage 读取用户设置的游戏安装路径 */
 function getGameDir(gameId: string): string | null {
@@ -611,9 +618,14 @@ async function startStreaming() {
       return
     if (fmt === 'h264' || fmt === 'mpeg1') {
       if (isStatic.value) {
-        // H.264/MPEG-1 播放依赖服务器 ffmpeg 转码, 静态部署不可用
-        phase.value = 'error'
-        errorMsg.value = 'H.264/MPEG-1 视频在线播放依赖本地数据服务器转码，静态部署暂不支持'
+        if (fmt === 'mpeg1') {
+          phase.value = 'error'
+          errorMsg.value = 'MPEG-1 视频需要浏览器端解码器支持，静态部署暂不支持该格式 (数量极少, 见帮助页)'
+          return
+        }
+        // H.264: 客户端解密 (掩码/明文/ method2 AES) → 纯 JS 封装 MP4 → Blob 播放;
+        // 错误就地呈现, 不落 wasm 流式兜底 (格式不兼容只会二次失败)
+        await runClientFull(signal)
         return
       }
       await playH264(signal)
@@ -621,15 +633,18 @@ async function startStreaming() {
     }
     if (fmt === 'vp9') {
       if (isStatic.value) {
-        // method2 (对象 key) 的帧数据是 AES-CTR 加密, wasm 流式解码器只支持 4.4 掩码体系;
-        // 不拦截会误入 WASM 流式并报出误导性的 CORS 提示 (全矩阵测试实证: nap/hk4e
-        // 对象 key 文件均为 VP9)
+        // method2 (对象 key): AES-CTR 解密后为明文 VP9 → 客户端封装 WebM 播放
         if (typeof props.keyEntry === 'object') {
-          phase.value = 'error'
-          errorMsg.value = '该视频为 method2 (AES-CTR) 加密，在线播放依赖本地数据服务器解密，静态部署暂不支持'
+          await runClientFull(signal)
           return
         }
-        // 静态部署: 直接浏览器 WASM 流式 (HeaderEditor 注入 CORS 后浏览器直连 CDN)
+        // 明文 VP9 (崩铁 LOOP 系列, 全零 key): wasm 解码器对明文输入会跑掩码反馈
+        // 打乱数据 (本地模式因此特意走服务器 ffmpeg), 静态部署改用客户端封装
+        if (props.keyEntry === '0000000000000000') {
+          await runClientFull(signal)
+          return
+        }
+        // 掩码加密 VP9: wasm 流式 (现有路径, 边下边解低内存)
         await startStreamingVP9(signal)
         return
       }
@@ -650,6 +665,22 @@ async function startStreaming() {
   if (signal.aborted)
     return
   await startStreamingVP9(signal)
+}
+
+/** 客户端全量播放的错误隔离层: 失败直接呈现, 不被探测兜底吞掉 */
+async function runClientFull(signal: AbortSignal) {
+  try {
+    await playClientFull(signal)
+  }
+  catch (e) {
+    if ((e as Error).name === 'AbortError')
+      return
+    phase.value = 'error'
+    const msg = (e as Error).message || String(e)
+    errorMsg.value = isStatic.value && /fetch/i.test(msg)
+      ? `${msg}（静态部署需安装 HeaderEditor 扩展并导入 CORS 规则才能直连 CDN，见帮助页）`
+      : msg
+  }
 }
 
 /** 探测 USM 视频格式 (检查流 chunk 数据 magic) */
@@ -745,7 +776,7 @@ async function probeVideoFormat(signal: AbortSignal): Promise<'vp9' | 'h264' | '
     catch { /* 回退 chunk 探测 */ }
   }
   // chunk 路径: 下载第一个 chunk 解压后探测 (浏览器直连 CDN)
-  if (props.bestChunkVersion) {
+  if (effectiveChunkVersion.value) {
     const firstChunk = await fetchFirstChunk(signal)
     if (firstChunk) {
       const fmt = detectWithKey(firstChunk)
@@ -757,7 +788,10 @@ async function probeVideoFormat(signal: AbortSignal): Promise<'vp9' | 'h264' | '
 }
 
 async function fetchFirstChunk(signal: AbortSignal): Promise<Uint8Array | null> {
-  const res = await fetch(`${API_BASE}/chunk/${props.gameId}_${props.bestChunkVersion}.json`, { signal })
+  const chunkVersion = effectiveChunkVersion.value
+  if (!chunkVersion)
+    return null
+  const res = await fetch(`${API_BASE}/chunk/${props.gameId}_${chunkVersion}.json`, { signal })
   if (!res.ok)
     return null
   const json = await res.json()
@@ -768,7 +802,7 @@ async function fetchFirstChunk(signal: AbortSignal): Promise<Uint8Array | null> 
   for (const m of manifests) {
     if (signal.aborted)
       return null
-    const cacheKey = `${props.gameId}_${props.bestChunkVersion}_${m.manifest.id}`
+    const cacheKey = `${props.gameId}_${chunkVersion}_${m.manifest.id}`
     const url = `${m.manifest_download.url_prefix}/${m.manifest.id}`
     let parsed
     try {
@@ -952,6 +986,107 @@ async function playH264(signal: AbortSignal) {
   }
 }
 
+/**
+ * 静态部署全量字节路径: 组装 USM → 三模式解密 (掩码/AES/明文) → 纯 JS 封装
+ * (VP9 → WebM / H.264 → MP4) → Blob 播放。
+ * 覆盖三类 wasm 流式管不了的视频: 崩铁明文 LOOP (掩码反馈会打乱明文)、
+ * method2 (wasm 不懂 AES)、H.264 (wasm 只解 VP9)。
+ */
+async function playClientFull(signal: AbortSignal) {
+  if (!videoRef.value)
+    return
+  const chunkVersion = props.bestChunkVersion ?? props.latestChunkVersion
+  if (!chunkVersion)
+    throw new Error('该文件没有可用的 chunk 数据 (可能已从 CDN 下架, 需本地模式)')
+  phase.value = 'buffering'
+  progress.value = 0
+  audioStatusText.value = ''
+  audioChannelList.value = []
+
+  // 1. 组装原始 USM: 优先 CDN 直链 (单请求), 失败回退 chunk 逐块下载
+  progressLabel.value = '下载视频数据...'
+  let usm: Uint8Array | null = null
+  if (props.directDownloadUrl) {
+    try {
+      const res = await fetch(props.directDownloadUrl, { signal })
+      if (res.ok) {
+        usm = new Uint8Array(await res.arrayBuffer())
+        progress.value = 10
+      }
+    }
+    catch { /* 回退 chunk 组装 */ }
+  }
+  if (signal.aborted)
+    return
+  if (!usm) {
+    usm = await assembleUsmFromChunkData(props.gameId, props.filePath, chunkVersion, {
+      signal,
+      onProgress: ({ received, total }) => {
+        if (total && total > 0) {
+          progress.value = Math.min(80, Math.round((received / total) * 80))
+          progressLabel.value = `${formatBytes(received)} / ${formatBytes(total)}`
+        }
+        else {
+          progressLabel.value = `已接收 ${formatBytes(received)}`
+        }
+      },
+    })
+  }
+  if (signal.aborted)
+    return
+
+  // 2. 解密视频块 (掩码 / method2 AES / 明文校验)
+  progressLabel.value = '解密视频...'
+  const { format, parts, decryptedUsm } = await decryptVideoStreamParts(usm, props.keyEntry, { signal })
+  if (signal.aborted)
+    return
+
+  // 3. 封装
+  progressLabel.value = '封装中...'
+  let blob: Blob
+  if (format === 'vp9') {
+    const { webm } = muxVp9IvfToWebM(parts)
+    blob = new Blob([webm as BlobPart], { type: 'video/webm' })
+  }
+  else if (format === 'h264') {
+    blob = new Blob([muxH264PartsToMp4(parts) as BlobPart], { type: 'video/mp4' })
+  }
+  else {
+    throw new Error(`浏览器端暂不支持 ${format} 格式播放`)
+  }
+  progress.value = 92
+
+  // 4. 播放
+  if (objectUrl)
+    URL.revokeObjectURL(objectUrl)
+  objectUrl = URL.createObjectURL(blob)
+  videoRef.value.src = objectUrl
+  await videoRef.value.play().catch(() => {})
+  if (signal.aborted)
+    return
+
+  // 5. 音频后台加载 (音频块未被视频解密管线触碰; 掩码 key 由 loadAdxAudio 内部处理)
+  try {
+    audioStatusText.value = '音频加载中...'
+    await loadAdxAudio(decryptedUsm, signal)
+    if (signal.aborted)
+      return
+    if (audioChannelList.value.length === 0)
+      audioStatusText.value = typeof props.keyEntry === 'object' ? '音频暂不支持 (method2)' : '未找到可用音轨'
+    else
+      audioStatusText.value = `已加载 ${audioChannelList.value.length} 条音轨`
+  }
+  catch (e) {
+    if ((e as Error).name === 'AbortError')
+      return
+    audioStatusText.value = '音频加载失败'
+  }
+
+  progress.value = 100
+  progressLabel.value = '加载完成'
+  phase.value = 'playing'
+}
+
 async function startStreamingVP9(signal: AbortSignal) {
   if (!videoRef.value)
     return
@@ -1034,14 +1169,15 @@ async function startStreamingVP9(signal: AbortSignal) {
       }
       catch (e) {
         const msg = typeof e === 'string' ? e : ((e as Error)?.message ?? String(e))
+        // 静态部署: 直链失效/无直链一律回退浏览器 chunk (可用仓库最新快照兜底);
+        // 服务器模式仅"流未开始"的失败才回退 (流中途失败直接抛出避免重复推流)
         const canFallBack = isStatic.value
-          ? !!props.bestChunkVersion
+          ? !!effectiveChunkVersion.value
           : (!!props.bestChunkVersion && !!(e as any)?.preStream)
-        // 流中途失败直接抛出(避免重复推流); 仅"流未开始"的失败才回退浏览器 chunk
         if (!canFallBack)
           throw e
         console.warn(`[usm] 代理流失败 (${msg}), 回退浏览器 chunk 下载`)
-        await streamChunks(props.bestChunkVersion!, dec, sbQueue, signal)
+        await streamChunks(effectiveChunkVersion.value!, dec, sbQueue, signal)
       }
 
       if (signal.aborted)
@@ -1117,7 +1253,8 @@ async function startStreamingVP9(signal: AbortSignal) {
       return
     phase.value = 'error'
     const msg = (e as Error).message || String(e)
-    errorMsg.value = isStatic.value
+    // 仅网络类错误附加扩展指引; 解密/封装错误 (method2/H.264 客户端路径) 不误导
+    errorMsg.value = isStatic.value && /fetch/i.test(msg)
       ? `${msg}（静态部署需安装 HeaderEditor 扩展并导入 CORS 规则才能直连 CDN，见帮助页）`
       : msg
   }

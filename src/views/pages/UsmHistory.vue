@@ -495,6 +495,12 @@ watch([allFiles, () => versionsQuery.data.value, gameId], () => {
   refreshLocalUsm()
 })
 
+/** 仓库内有 chunk 快照的最新版本 (老文件自身版本无快照/直链失效时的播放兜底) */
+const latestChunkVersion = computed<string | null>(() => {
+  const vData = versionsQuery.data.value ?? {}
+  return sortedVersionListDesc.value.find(v => vData[v]?.chunk) ?? null
+})
+
 const playableSet = computed<Set<string>>(() => {
   const set = new Set<string>()
   for (const file of allFiles.value) {
@@ -982,6 +988,7 @@ function onExportMkv(
     :key-entry="playerState.keyEntry"
     :direct-download-url="playerState.directDownloadUrl"
     :best-chunk-version="playerState.bestChunkVersion"
+    :latest-chunk-version="latestChunkVersion"
     :local-available="playerState.localAvailable"
     :server-alias="playerState.serverAlias"
     :game-id="playerState.gameId"

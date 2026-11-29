@@ -105,6 +105,10 @@ export interface MkvVideoInfo {
   frames: Uint8Array[]
   /** (可选) 每帧的 NAL 组 (不含 start code)。提供时忽略 frames 的 Annex-B 扫描。 */
   framesNals?: Uint8Array[][]
+  /** 每帧 keyframe 标志。VP9 等无 NAL 结构的编码必须提供 (isKeyframeNal 只认
+   *  H.264 start code, 对 VP9 全部返回 false → 所有块无 keyframe 标志 →
+   *  Chromium demuxer seek 找不到关键帧直接报 PIPELINE_ERROR_READ)。 */
+  frameKeyflags?: boolean[]
   width: number
   height: number
   fps: number
@@ -193,10 +197,12 @@ export function muxMkv(video: MkvVideoInfo, audio: MkvAudioInfo | null): Uint8Ar
       if (frameTimeMs < clusterStartMs || frameTimeMs >= clusterStartMs + clusterSpanMs)
         continue
       const tc = frameTimeMs - clusterStartMs
-      // I 帧判定: 含 IDR (nal type 5)
-      const isKey = nals
-        ? nals[fi].some(n => (n[0] & 0x1f) === 5)
-        : isKeyframeNal(video.frames[fi])
+      // I 帧判定: 显式 keyflags 优先 (VP9), 否则 H.264 NAL 判定 (含 IDR, nal type 5)
+      const isKey = video.frameKeyflags
+        ? video.frameKeyflags[fi]
+        : nals
+          ? nals[fi].some(n => (n[0] & 0x1f) === 5)
+          : isKeyframeNal(video.frames[fi])
       blocks.push(simpleBlock(1, tc, isKey, videoBlocks[fi]))
     }
 
