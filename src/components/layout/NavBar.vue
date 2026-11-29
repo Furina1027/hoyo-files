@@ -3,6 +3,7 @@ import type DropdownSelect from '@/components/DropdownSelect.vue'
 import { GameList, PageList } from '@/constants/core'
 import { useDownload } from '@/store/download'
 import { useSettings } from '@/store/settings'
+import { assetUrl } from '@/utils/asset'
 
 const route = useRoute()
 const router = useRouter()
@@ -47,14 +48,14 @@ function selectPage(pageId: string | null) {
         <template #trigger="{ label }">
           <img
             v-show="currentGame"
-            :src="`/images/icon/${currentGameId}.png`"
+            :src="assetUrl(`images/icon/${currentGameId}.png`)"
             class="h-4 w-4 rounded"
             :alt="currentGame?.name"
           >
           <span>{{ label }}</span>
         </template>
         <template #option="{ option }">
-          <img :src="`/images/icon/${option.value}.png`" class="h-5 w-5 rounded" :alt="option.label">
+          <img :src="assetUrl(`images/icon/${option.value}.png`)" class="h-5 w-5 rounded" :alt="option.label">
           {{ option.label }}
         </template>
       </DropdownSelect>

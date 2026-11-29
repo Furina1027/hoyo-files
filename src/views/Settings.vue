@@ -6,6 +6,7 @@ import { useSettings } from '@/store/settings'
 import { formatBytes } from '@/utils/file'
 import { clearCache, getCacheStats } from '@/utils/idb'
 import { useServerMode } from '@/utils/serverStatus'
+import { assetUrl } from '@/utils/asset'
 
 const settings = useSettings()
 const { isStatic } = useServerMode()
@@ -250,7 +251,7 @@ onMounted(() => {
           class="rounded-lg border border-gray-100 px-3 py-2.5 dark:border-gray-700"
         >
           <div class="flex items-center gap-2.5">
-            <img :src="`/images/icon/${game.id}.png`" :alt="game.name" class="h-7 w-7 rounded-md">
+            <img :src="assetUrl(`images/icon/${game.id}.png`)" :alt="game.name" class="h-7 w-7 rounded-md">
             <div class="min-w-0 flex-1">
               <p class="text-sm font-medium text-gray-800 dark:text-gray-200">{{ game.name }}</p>
               <p class="text-xs text-gray-400 dark:text-gray-500">

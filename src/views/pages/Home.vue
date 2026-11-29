@@ -4,6 +4,7 @@ import { BarChart2, CloudDownload, Diff, FilePlay, Folder } from '@lucide/vue'
 import { useGameVersions } from '@/api/files'
 import { GameList, PageList } from '@/constants/core'
 import { sortVersions } from '@/utils/semver'
+import { assetUrl } from '@/utils/asset'
 
 const route = useRoute()
 const router = useRouter()
@@ -93,7 +94,7 @@ function navigateTo(pageId: string) {
     <div v-else class="mx-auto min-h-full max-w-3xl px-6 py-8">
       <div class="mb-6 flex items-center gap-5">
         <img
-          :src="`/images/icon/${gameId}.png`"
+          :src="assetUrl(`images/icon/${gameId}.png`)"
           :alt="currentGame?.name"
           class="h-16 w-16 rounded-xl shadow-md"
         >

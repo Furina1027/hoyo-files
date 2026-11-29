@@ -2,6 +2,7 @@
 import { GameList } from '@/constants/core'
 import { useDownload } from '@/store/download'
 import { useSettings } from '@/store/settings'
+import { assetUrl } from '@/utils/asset'
 
 const route = useRoute()
 const router = useRouter()
@@ -35,7 +36,7 @@ const download = useDownload()
         @click="switchGame(game.id)"
       >
         <img
-          :src="`/images/icon/${game.id}.png`"
+          :src="assetUrl(`images/icon/${game.id}.png`)"
           :alt="game.name"
           class="h-9 w-9 rounded-xl object-cover"
         >
