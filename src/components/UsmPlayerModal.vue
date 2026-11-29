@@ -621,6 +621,14 @@ async function startStreaming() {
     }
     if (fmt === 'vp9') {
       if (isStatic.value) {
+        // method2 (对象 key) 的帧数据是 AES-CTR 加密, wasm 流式解码器只支持 4.4 掩码体系;
+        // 不拦截会误入 WASM 流式并报出误导性的 CORS 提示 (全矩阵测试实证: nap/hk4e
+        // 对象 key 文件均为 VP9)
+        if (typeof props.keyEntry === 'object') {
+          phase.value = 'error'
+          errorMsg.value = '该视频为 method2 (AES-CTR) 加密，在线播放依赖本地数据服务器解密，静态部署暂不支持'
+          return
+        }
         // 静态部署: 直接浏览器 WASM 流式 (HeaderEditor 注入 CORS 后浏览器直连 CDN)
         await startStreamingVP9(signal)
         return
