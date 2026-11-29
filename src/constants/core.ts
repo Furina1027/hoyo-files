@@ -68,4 +68,5 @@ export const AUDIO_LANG_LABELS: Record<string, string> = {
   'ko-kr': '韩语',
 }
 
-export const API_BASE = import.meta.env.VITE_API_BASE || '.'
+// 相对路径 '.' 在 SPA 深层路由下会解析到错误前缀, 静态部署改用构建期 BASE_URL (绝对路径)
+export const API_BASE = import.meta.env.VITE_API_BASE || import.meta.env.BASE_URL.replace(/\/$/, '')

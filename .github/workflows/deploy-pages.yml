@@ -1,0 +1,58 @@
+name: deploy-pages
+
+# site 分支专用: 静态站部署 (前端 + pkg_version 数据同域打包, GitHub Pages)。
+# 数据由 update-data.yml 提交到本分支, push 自动触发本 workflow 重建站点。
+on:
+  push:
+    branches: [site]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - name: install & build frontend
+        env:
+          # GitHub Pages 项目站点子路径; 以后绑自定义域名改回 / 并同步调整 VITE_API_BASE
+          VITE_BASE: /hoyo-files/
+          # 数据源 = 仓库内 pkg_version 目录 (与本地 server.mjs 的 DATA_ROOT 同构)
+          VITE_API_BASE: /hoyo-files/pkg_version
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+
+      - name: assemble publish bundle (frontend + data)
+        run: |
+          cp -r pkg_version dist/pkg_version
+          cp dist/index.html dist/404.html
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+      - uses: actions/deploy-pages@v4
+        id: deployment
+
+      - name: output url
+        run: echo "deployed ${{ steps.deployment.outputs.page_url }}"

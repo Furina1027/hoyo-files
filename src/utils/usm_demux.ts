@@ -40,7 +40,6 @@ export function parseUsmChunks(data: Uint8Array): UsmChunk[] {
   const dv = new DataView(data.buffer, data.byteOffset, data.byteLength)
 
   while (pos + 24 <= fileSize) {
-    const chunkType = dv.getUint32(pos, false)
     const chunkSize = dv.getUint32(pos + 4, false)
     if (chunkSize === 0 || pos + chunkSize + 8 > fileSize)
       break

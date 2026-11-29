@@ -8,9 +8,11 @@ import { useDownload } from '@/store/download'
 import { useSettings } from '@/store/settings'
 import { formatBytes, highlightText } from '@/utils/file'
 import { compareSemver, sortVersions } from '@/utils/semver'
+import { useServerMode } from '@/utils/serverStatus'
 
 const route = useRoute()
 const gameId = computed(() => route.params.gameId as string)
+const { isStatic } = useServerMode()
 
 const usmDecodeEnabled = computed(() => {
   const game = GameList.find(g => g.id === gameId.value)
@@ -456,7 +458,7 @@ function getLocalGameDir(game: string): string | null {
  */
 async function refreshLocalUsm() {
   const files = allFiles.value
-  if (!usmDecodeEnabled.value || !files.length)
+  if (!usmDecodeEnabled.value || isStatic.value || !files.length)
     return
   const pending = files
     .filter(f => findUsmKeyForPath(f.path) && !hasCdnResource(f))
@@ -495,6 +497,9 @@ watch([allFiles, () => versionsQuery.data.value, gameId], () => {
 
 const playableSet = computed<Set<string>>(() => {
   const set = new Set<string>()
+  // 静态部署: 格式探测 (/api/usm-detect) 与服务器取字节均不可用, 不提供播放入口
+  if (isStatic.value)
+    return set
 
   for (const file of allFiles.value) {
     // 无 key 的不显示可播放; 有 key (全零=明文 / 非零=加密) 均可播放
@@ -664,6 +669,7 @@ function onExportMkv(
         </div>
         <div class="ml-auto flex items-center gap-2 text-xs text-gray-400 dark:text-gray-500">
           <button
+            v-if="!isStatic"
             class="flex items-center gap-1 rounded-md border border-blue-200 px-2 py-1 text-xs font-medium text-blue-600 transition-colors hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-blue-800/50 dark:text-blue-400 dark:hover:bg-blue-900/20"
             :disabled="usmRefreshing"
             @click="handleRefreshUsmHistory"
@@ -940,7 +946,7 @@ function onExportMkv(
                           {{ chunkLoadingVersion === entry.bestChunkVersion ? '加载中...' : '通过 Chunk 下载' }}
                         </button>
                         <button
-                          v-if="getEntryKey(selectedFile!.filename)"
+                          v-if="!isStatic && getEntryKey(selectedFile!.filename)"
                           class="inline-flex items-center gap-1 rounded-md bg-green-50 px-2 py-1 text-xs font-medium text-green-600 hover:bg-green-100 dark:bg-green-900/20 dark:text-green-400 dark:hover:bg-green-900/40"
                           @click="onPlay(entry.directDownloadUrl, entry.bestChunkVersion)"
                         >
@@ -948,7 +954,7 @@ function onExportMkv(
                           在线播放
                         </button>
                         <button
-                          v-if="getEntryKey(selectedFile!.filename)"
+                          v-if="!isStatic && getEntryKey(selectedFile!.filename)"
                           class="inline-flex items-center gap-1 rounded-md bg-orange-50 px-2 py-1 text-xs font-medium text-orange-600 hover:bg-orange-100 dark:bg-orange-900/20 dark:text-orange-400 dark:hover:bg-orange-900/40"
                           @click="onExportMkv(entry.directDownloadUrl, entry.bestChunkVersion)"
                         >

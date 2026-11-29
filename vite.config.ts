@@ -14,7 +14,8 @@ export default defineConfig({
       '@': path.resolve(__dirname, 'src'),
     },
   },
-  base: '/',
+  // 部署子路径 (GitHub Pages 项目站点等): 构建时用 VITE_BASE 覆盖, 本地开发保持 /
+  base: process.env.VITE_BASE || '/',
   plugins: [
     vue(),
     tailwindcss(),

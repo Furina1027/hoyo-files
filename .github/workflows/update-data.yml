@@ -1,0 +1,57 @@
+name: update-data
+
+# site 分支专用: 从官方接口刷新数据并提交到本分支 (main 不受影响)。
+# 提交后的 push 会自动触发 deploy-pages.yml 重建站点。
+#
+# 注意: GitHub 的 schedule 只在默认分支上生效。site 成为默认分支之前,
+# schedule 不会自动跑; 可在 Actions 页手动 workflow_dispatch 触发。
+# 范围: 版本条目 / 文件清单 / chunk 快照 / 直链安装包 / 预下载差异 / USM 历史。
+# USM 密钥补齐仍走手工验证流程, 不在 CI 范围内。
+on:
+  schedule:
+    - cron: '20 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-data
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      # 显式固定 ref, 无论从哪个分支/入口触发都只更新 site 分支
+      - uses: actions/checkout@v4
+        with:
+          ref: site
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      # refresh.mjs 依赖 protobufjs / zstddec, 均已在 package.json 中
+      - name: install deps
+        run: pnpm install --frozen-lockfile
+
+      - name: refresh data from official APIs
+        run: node scripts/ci-refresh.mjs
+
+      - name: commit & push if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add pkg_version
+          if ! git diff --cached --quiet; then
+            git commit -m "数据: CI 自动刷新 ($(TZ='Asia/Shanghai' date '+%Y-%m-%d %H:%M'))"
+            git pull --rebase origin site
+            git push origin HEAD:site
+          else
+            echo "no data changes"
+          fi

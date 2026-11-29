@@ -1,13 +1,15 @@
 <script setup lang="ts">
-import type { PredownloadSummary } from '@/api/predownload'
+import type { PredownloadDirData, PredownloadSummary } from '@/api/predownload'
 import { usePredownloadDir, usePredownloadSummary } from '@/api/predownload'
 import { API_BASE } from '@/constants/core'
 import { downloadChunks } from '@/utils/chunk'
 import { formatBytes } from '@/utils/file'
 import { compareSemver } from '@/utils/semver'
+import { useServerMode } from '@/utils/serverStatus'
 
 const route = useRoute()
 const gameId = computed(() => route.params.gameId as string)
+const { isStatic } = useServerMode()
 
 const summaryQuery = usePredownloadSummary(gameId)
 const refreshing = ref(false)
@@ -199,7 +201,7 @@ function gameDir() {
 }
 
 function triggerDownload(filename: string, data: Uint8Array) {
-  const blob = new Blob([data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength)], { type: 'application/octet-stream' })
+  const blob = new Blob([data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer], { type: 'application/octet-stream' })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
@@ -215,7 +217,7 @@ async function handleSingleDownload(filePath: string) {
   next.add(filePath)
   singleDownloading.value = next
   try {
-    let info: { chunks: { id: string, offset: number, compressed_size: number, uncompressed_size: number }[], url_prefix: string, size: number } | null = null
+    let info: { chunks: { id: string, checksum?: string, offset: number, compressed_size: number, uncompressed_size: number }[], url_prefix: string, size: number } | null = null
     try {
       const res = await fetch(`${API_BASE}/api/predownload-chunkinfo/${gameId.value}?file=${encodeURIComponent(filePath)}`)
       if (res.ok)
@@ -230,7 +232,7 @@ async function handleSingleDownload(filePath: string) {
         const buffers: Uint8Array[] = []
         const controller = new AbortController()
         await downloadChunks(
-          chunks.map(c => ({ id: c.id, offset: c.offset, compressedSize: c.compressed_size, uncompressedSize: c.uncompressed_size })),
+          chunks.map(c => ({ id: c.id, checksum: c.checksum ?? '', offset: c.offset, compressedSize: c.compressed_size, uncompressedSize: c.uncompressed_size })),
           info.url_prefix,
           controller.signal,
           (decompressed) => { buffers.push(decompressed) },
@@ -287,7 +289,7 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
     const reader = res.body?.getReader()
     const decoder = new TextDecoder()
     let buffer = ''
-    let done: { ok?: unknown[], failed?: { file: string, error: string }[] } | null = null
+    let done: { ok?: { skipped?: boolean }[], failed?: { file: string, error: string }[] } | null = null
     let streamError: string | null = null
 
     if (reader) {
@@ -330,7 +332,7 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
       throw new Error(streamError)
     if (!done) {
       // 非流式响应 (兼容旧实现/代理), 走 JSON
-      const data = await res.json().catch(() => null)
+      const data = await res.json().catch(() => null) as { error?: string, ok?: { skipped?: boolean }[], failed?: { file: string, error: string }[] } | null
       if (data?.error)
         throw new Error(data.error)
       done = data ?? {}
@@ -354,7 +356,15 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
 <template>
   <div class="flex h-full flex-col overflow-hidden">
     <div
-      v-if="summaryQuery.isPending.value"
+      v-if="isStatic"
+      class="flex h-full flex-col items-center justify-center gap-3 px-6 text-center text-gray-400 dark:text-gray-500"
+    >
+      <LucideAlertCircle class="h-6 w-6" />
+      <span>预下载浏览与下载依赖本地数据服务器，纯静态部署（线上站）暂不可用</span>
+    </div>
+
+    <div
+      v-else-if="summaryQuery.isPending.value"
       class="flex h-full items-center justify-center text-gray-400 dark:text-gray-500"
     >
       <LucideLoader2 class="mr-2 h-5 w-5 animate-spin" />
@@ -774,7 +784,7 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
                   {{ selectedFile.original_file }}
                 </p>
                 <p class="mt-0.5 text-xs text-gray-400 dark:text-gray-500">
-                  {{ formatBytes(selectedFile.original_size) }}
+                  {{ formatBytes(selectedFile.original_size ?? null) }}
                 </p>
               </div>
 

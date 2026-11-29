@@ -171,7 +171,7 @@ export function muxMkv(video: MkvVideoInfo, audio: MkvAudioInfo | null): Uint8Ar
     return ebml(0xAE, concat(entries))
   })() : null
 
-  const tracks = ebml(0x1654AE6B, concat(audio ? [videoTrack, audioTrack] : [videoTrack]))
+  const tracks = ebml(0x1654AE6B, concat(audioTrack ? [videoTrack, audioTrack] : [videoTrack]))
 
   // ---- Clusters: 每 1 秒一个 cluster, 容纳该秒内全部视频帧 + 音频块 ----
   const clusterSpanMs = 1000
@@ -465,12 +465,10 @@ export function injectPcmAudioToWebm(
   })()
 
   // 重建 Tracks: 原内容 + 音频 TrackEntry
-  const oldTracksTotalLen = tracks.dataEnd - tracks.start
   const newTracks = ebml(0x1654AE6B, concat([
     webm.slice(tracks.dataStart, tracks.dataEnd),
     audioTrackEntry,
   ]))
-  const delta = newTracks.length - oldTracksTotalLen // Tracks 之后的元素偏移增量
 
   // 音频 clusters: 每 1 秒一个 cluster, timecode 从 0 起
   const audioClusters = buildAudioClusters(audio)

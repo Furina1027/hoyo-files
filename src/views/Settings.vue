@@ -5,8 +5,10 @@ import { AUDIO_LANG_LABELS, API_BASE, GameList, ThemeOptions } from '@/constants
 import { useSettings } from '@/store/settings'
 import { formatBytes } from '@/utils/file'
 import { clearCache, getCacheStats } from '@/utils/idb'
+import { useServerMode } from '@/utils/serverStatus'
 
 const settings = useSettings()
+const { isStatic } = useServerMode()
 
 interface GameDataStatus {
   name: string
@@ -97,7 +99,7 @@ async function handleRefresh(gameId: string) {
   const next = new Set(refreshing.value)
   next.add(gameId)
   refreshing.value = next
-  refreshResults.value = { ...refreshResults.value, [gameId]: { game: gameId, name: '', main_tag: null, predownload: null, file_list: null } }
+  refreshResults.value = { ...refreshResults.value, [gameId]: { game: gameId, name: '', main_tag: null, predownload: null, file_list: null, predownload_version: null, usm_history: null } }
   try {
     const res = await fetch(`${API_BASE}/api/refresh/${gameId}`, { method: 'POST' })
     const data = await res.json()
@@ -210,7 +212,11 @@ onMounted(() => {
       </div>
     </div>
 
-    <div class="w-full max-w-sm rounded-xl bg-white p-4 shadow-sm dark:bg-gray-800">
+    <div v-if="isStatic" class="w-full max-w-sm rounded-xl bg-amber-50 p-4 text-sm leading-relaxed text-amber-700 shadow-sm dark:bg-amber-900/20 dark:text-amber-300">
+      纯静态部署（线上站）：数据由 CI 定时更新；数据刷新、游戏目录绑定、服务器端下载等功能仅在本地模式可用。
+    </div>
+
+    <div v-if="!isStatic" class="w-full max-w-sm rounded-xl bg-white p-4 shadow-sm dark:bg-gray-800">
       <div class="mb-3 flex items-center justify-between">
         <p class="text-xs font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-500">
           数据管理
