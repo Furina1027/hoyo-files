@@ -7,7 +7,8 @@ import { decodeAdx, extractAdxFromChunks } from '@/utils/adx_decoder'
 import { downloadChunks } from '@/utils/chunk'
 import { fetchAndParseManifest } from '@/utils/manifest'
 import { decodeHcaToWav, getUsmStreamDecoder, parseWavPcm } from '@/utils/usm'
-import { parseUsmChunks } from '@/utils/usm_demux'
+import { decryptVideo, makeVideoMask, parseUsmChunks } from '@/utils/usm_demux'
+import { useServerMode } from '@/utils/serverStatus'
 
 interface Props {
   filename: string
@@ -28,6 +29,7 @@ interface Props {
 
 const props = defineProps<Props>()
 const emit = defineEmits<{ close: [] }>()
+const { isStatic } = useServerMode()
 
 /** 从 localStorage 读取用户设置的游戏安装路径 */
 function getGameDir(gameId: string): string | null {
@@ -608,10 +610,21 @@ async function startStreaming() {
     if (signal.aborted)
       return
     if (fmt === 'h264' || fmt === 'mpeg1') {
+      if (isStatic.value) {
+        // H.264/MPEG-1 播放依赖服务器 ffmpeg 转码, 静态部署不可用
+        phase.value = 'error'
+        errorMsg.value = 'H.264/MPEG-1 视频在线播放依赖本地数据服务器转码，静态部署暂不支持'
+        return
+      }
       await playH264(signal)
       return
     }
     if (fmt === 'vp9') {
+      if (isStatic.value) {
+        // 静态部署: 直接浏览器 WASM 流式 (HeaderEditor 注入 CORS 后浏览器直连 CDN)
+        await startStreamingVP9(signal)
+        return
+      }
       // VP9 一律走服务端 ffmpeg 封装 (-c:v copy, 不重编码)。原神 7.1 原本如此;
       // 崩铁 2.3 之前的 LOOP 系列是未加密 VP9/IVF, 浏览器 WASM 流式的 IVF→WebM
       // 封装对明文输入会照跑掩码反馈把数据打乱 (解码器报错 → appendBuffer 抛
@@ -650,10 +663,47 @@ function detectVideoFormat(buf: Uint8Array): 'vp9' | 'h264' | 'mpeg1' | null {
   return null
 }
 
+/**
+ * 加密视频的浏览器端格式探测: makeVideoMask 解密视频 chunk 后查 magic。
+ * 服务器 detectUsmBytes 的 key 解密分支的浏览器版 (与服务器一致, 仅支持掩码字符串 key;
+ * method2 对象 key 交给播放/导出路径报错)。
+ */
+function detectVideoFormatEncrypted(buf: Uint8Array, keyHex: string): 'vp9' | 'h264' | 'mpeg1' | null {
+  const videoChunks = parseUsmChunks(buf).filter(c => c.type === '@SFV' || c.type === 'EVID')
+  if (!videoChunks.length)
+    return null
+  const { mask1, mask2 } = makeVideoMask(BigInt(`0x${keyHex}`))
+  let checked = 0
+  for (const c of videoChunks) {
+    if (c.data.length < 8)
+      continue
+    const d = decryptVideo(c.data, mask1, mask2)
+    if (d[0] === 0x44 && d[1] === 0x4B && d[2] === 0x49 && d[3] === 0x46)
+      return 'vp9' // DKIF (IVF)
+    if (d[0] === 0 && d[1] === 0 && d[2] === 0 && d[3] === 1)
+      return 'h264' // 00000001 (Annex-B)
+    if (d[0] === 0 && d[1] === 0 && d[2] === 1 && d[3] === 0xB3)
+      return 'mpeg1' // 000001B3 (MPEG-1 ES)
+    if (++checked >= 4)
+      break
+  }
+  return null
+}
+
+/** 带 key 解密的探测: 明文探测失败时用掩码字符串 key 解密后重试 */
+function detectWithKey(buf: Uint8Array): 'vp9' | 'h264' | 'mpeg1' | null {
+  const fmt = detectVideoFormat(buf)
+  if (fmt)
+    return fmt
+  if (typeof props.keyEntry === 'string' && props.keyEntry && props.keyEntry !== '0000000000000000')
+    return detectVideoFormatEncrypted(buf, props.keyEntry)
+  return null
+}
+
 async function probeVideoFormat(signal: AbortSignal): Promise<'vp9' | 'h264' | 'mpeg1' | null> {
   // 通过数据服务器探测 (服务器无浏览器网络/大响应限制; 加密文件用 key 解密后判断;
-  // 本地游戏文件优先, 直链失败自动回退 chunk)
-  if (props.directDownloadUrl || props.bestChunkVersion || props.localAvailable) {
+  // 本地游戏文件优先, 直链失败自动回退 chunk)。静态部署跳过 (无服务器)。
+  if (!isStatic.value && (props.directDownloadUrl || props.bestChunkVersion || props.localAvailable)) {
     try {
       const params = new URLSearchParams({ game: props.gameId, file: props.filePath })
       const gameDir = getGameDir(props.gameId)
@@ -672,11 +722,25 @@ async function probeVideoFormat(signal: AbortSignal): Promise<'vp9' | 'h264' | '
     }
     catch { /* 回退 */ }
   }
-  // chunk 路径: 下载第一个 chunk 解压后探测
+  // 静态部署优先: 有直链时单请求 Range 拉文件头探测 (HeaderEditor 注入 CORS 后可直连;
+  // 旧版本文件只有直链没有 chunk 数据, 且通常是 H.264)
+  if (isStatic.value && props.directDownloadUrl) {
+    try {
+      const res = await fetch(props.directDownloadUrl, { headers: { Range: 'bytes=0-524287' }, signal })
+      if (res.ok) {
+        const buf = new Uint8Array(await res.arrayBuffer())
+        const fmt = detectWithKey(buf)
+        if (fmt)
+          return fmt
+      }
+    }
+    catch { /* 回退 chunk 探测 */ }
+  }
+  // chunk 路径: 下载第一个 chunk 解压后探测 (浏览器直连 CDN)
   if (props.bestChunkVersion) {
     const firstChunk = await fetchFirstChunk(signal)
     if (firstChunk) {
-      const fmt = detectVideoFormat(firstChunk)
+      const fmt = detectWithKey(firstChunk)
       if (fmt)
         return fmt
     }
@@ -954,18 +1018,22 @@ async function startStreamingVP9(signal: AbortSignal) {
     // 实例 —— 而播放/关弹窗是本组件最高频的操作, 漏得比导出那条快得多。
     // getUsmStreamDecoder 每次都 new、不共享, 所以这里独占释放安全。
     try {
-      // 始终优先走服务器代理 (usm-proxy 内含 本地游戏文件 → 直链 → chunk 组装 三级回退;
-      // 浏览器直连 chunk 会绕过本地回退, 导致 Persistent 热更副本失效)
+      // 服务器模式优先走服务器代理 (usm-proxy 内含 本地游戏文件 → 直链 → chunk 组装
+      // 三级回退; 浏览器直连 chunk 会绕过本地回退, 导致 Persistent 热更副本失效)。
+      // 静态部署: 直链/代理失败一律回退浏览器 chunk 直连 (HeaderEditor 注入 CORS)。
       try {
         await streamDirect(dec, sbQueue, signal)
       }
       catch (e) {
         const msg = typeof e === 'string' ? e : ((e as Error)?.message ?? String(e))
-        // 仅"流未开始"的失败才回退浏览器 chunk; 流中途失败直接抛出(避免重复推流)
-        if (!props.bestChunkVersion || !(e as any)?.preStream)
+        const canFallBack = isStatic.value
+          ? !!props.bestChunkVersion
+          : (!!props.bestChunkVersion && !!(e as any)?.preStream)
+        // 流中途失败直接抛出(避免重复推流); 仅"流未开始"的失败才回退浏览器 chunk
+        if (!canFallBack)
           throw e
         console.warn(`[usm] 代理流失败 (${msg}), 回退浏览器 chunk 下载`)
-        await streamChunks(props.bestChunkVersion, dec, sbQueue, signal)
+        await streamChunks(props.bestChunkVersion!, dec, sbQueue, signal)
       }
 
       if (signal.aborted)
@@ -1040,7 +1108,10 @@ async function startStreamingVP9(signal: AbortSignal) {
     if ((e as Error).name === 'AbortError')
       return
     phase.value = 'error'
-    errorMsg.value = (e as Error).message || String(e)
+    const msg = (e as Error).message || String(e)
+    errorMsg.value = isStatic.value
+      ? `${msg}（静态部署需安装 HeaderEditor 扩展并导入 CORS 规则才能直连 CDN，见帮助页）`
+      : msg
   }
 }
 
@@ -1049,18 +1120,31 @@ async function streamDirect(
   sbQueue: ReturnType<typeof makeSourceBufferQueue>,
   signal: AbortSignal,
 ) {
-  // 通过服务器代理获取 USM (浏览器无法直连外部 CDN; 直链失效自动回退 chunk 组装)
-  const params = new URLSearchParams()
-  params.set('game', props.gameId)
-  params.set('file', props.filePath)
-  const gameDir = getGameDir(props.gameId)
-  if (gameDir)
-    params.set('game_dir', gameDir)
-  if (props.directDownloadUrl)
-    params.set('url', props.directDownloadUrl)
-  if (props.bestChunkVersion)
-    params.set('version', props.bestChunkVersion)
-  const res = await fetch(`${API_BASE}/api/usm-proxy?${params}`, { signal })
+  // 服务器模式通过代理获取 USM (含 本地游戏文件 → 直链 → chunk 组装 三级回退);
+  // 静态部署浏览器直连 CDN 直链 (HeaderEditor 注入 CORS), 无直链则抛 preStream
+  // 回退浏览器 chunk 下载
+  let res: Response
+  if (isStatic.value) {
+    if (!props.directDownloadUrl) {
+      const err = new Error('静态部署: 无直链, 回退 chunk')
+      ;(err as any).preStream = true
+      throw err
+    }
+    res = await fetch(props.directDownloadUrl, { signal })
+  }
+  else {
+    const params = new URLSearchParams()
+    params.set('game', props.gameId)
+    params.set('file', props.filePath)
+    const gameDir = getGameDir(props.gameId)
+    if (gameDir)
+      params.set('game_dir', gameDir)
+    if (props.directDownloadUrl)
+      params.set('url', props.directDownloadUrl)
+    if (props.bestChunkVersion)
+      params.set('version', props.bestChunkVersion)
+    res = await fetch(`${API_BASE}/api/usm-proxy?${params}`, { signal })
+  }
   if (!res.ok) {
     const err = new Error(`HTTP ${res.status}`)
     ;(err as any).preStream = true

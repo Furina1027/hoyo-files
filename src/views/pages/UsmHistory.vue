@@ -497,18 +497,21 @@ watch([allFiles, () => versionsQuery.data.value, gameId], () => {
 
 const playableSet = computed<Set<string>>(() => {
   const set = new Set<string>()
-  // 静态部署: 格式探测 (/api/usm-detect) 与服务器取字节均不可用, 不提供播放入口
-  if (isStatic.value)
-    return set
-
   for (const file of allFiles.value) {
     // 无 key 的不显示可播放; 有 key (全零=明文 / 非零=加密) 均可播放
     // 按 path 判定: 同名不同内容的视频各自取自己的 key
     if (!findUsmKeyForPath(file.path))
       continue
+    // 静态部署: 仅 CDN 可得的文件可播 (本地文件探测/服务器代理不可用);
+    // H.264 文件点播放时在播放器内提示不支持
+    if (isStatic.value) {
+      if (hasCdnResource(file))
+        set.add(file.path)
+    }
     // CDN 取不到时, 本地游戏目录里有也能播 (服务器取字节时会优先读本地)
-    if (hasCdnResource(file) || localUsmPaths.value.has(file.path))
+    else if (hasCdnResource(file) || localUsmPaths.value.has(file.path)) {
       set.add(file.path)
+    }
   }
   return set
 })
@@ -946,7 +949,7 @@ function onExportMkv(
                           {{ chunkLoadingVersion === entry.bestChunkVersion ? '加载中...' : '通过 Chunk 下载' }}
                         </button>
                         <button
-                          v-if="!isStatic && getEntryKey(selectedFile!.filename)"
+                          v-if="getEntryKey(selectedFile!.filename)"
                           class="inline-flex items-center gap-1 rounded-md bg-green-50 px-2 py-1 text-xs font-medium text-green-600 hover:bg-green-100 dark:bg-green-900/20 dark:text-green-400 dark:hover:bg-green-900/40"
                           @click="onPlay(entry.directDownloadUrl, entry.bestChunkVersion)"
                         >
