@@ -32,9 +32,8 @@ jobs:
         with:
           node-version: 22
 
+      # 版本自动取 package.json 的 packageManager (pnpm@12.4.1)
       - uses: pnpm/action-setup@v4
-        with:
-          version: 12
 
       # refresh.mjs 依赖 protobufjs / zstddec, 均已在 package.json 中
       - name: install deps
