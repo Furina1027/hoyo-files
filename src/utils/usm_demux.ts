@@ -27,11 +27,13 @@ export interface UsmChunk {
 /**
  * keys.json 条目类型:
  *   - "16位hex" 字符串: 全零=明文, 非零=反馈式 XOR 掩码 key (4.4 体系, 视频+音频共用)
+ *   - { mask: "16位hex" } 对象: 反馈式 XOR 掩码; 即使 mask=0 也按掩码解密
+ *     (星布谷地等 key=0 仍加密的游戏)
  *   - { aes, audio } 对象: method2 — aes=视频 AES-128-CTR 密钥 (32位hex),
  *     audio=HCA 音频 keycode (16位hex, 原神 7.1; 绝区零 3.3 无音轨故缺省);
  *     nonce 不入库, 从 USM 的 VIDEO_HDRINFO 现读
  */
-export type UsmKeyEntry = string | { aes: string, audio?: string }
+export type UsmKeyEntry = string | { aes: string, audio?: string } | { mask: string }
 
 export function parseUsmChunks(data: Uint8Array): UsmChunk[] {
   const chunks: UsmChunk[] = []
@@ -255,4 +257,106 @@ export function findVideoNonce(usm: Uint8Array): Uint8Array | null {
     return usm.slice(i - 8, i)
   }
   return null
+}
+
+/** 读取 @UTF 元数据表中一行数值字段 (类型 0x10-0x19, 大端) */
+function readUtfValue(buf: Uint8Array, offset: number, size: number): number {
+  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength)
+  if (size === 1)
+    return dv.getUint8(offset)
+  if (size === 2)
+    return dv.getUint16(offset, false)
+  if (size === 4)
+    return dv.getUint32(offset, false)
+  if (size === 8)
+    return Number(dv.getBigUint64(offset, false))
+  return 0
+}
+
+/** 解析单个 @UTF payload → { 列名: 数值 }; 仅保留数值型字段 (工具/帧率/尺寸) */
+export function parseUtfFields(payload: Uint8Array): Record<string, number> {
+  if (payload.length < 12 || payload[0] !== 0x40 || payload[1] !== 0x55 || payload[2] !== 0x54 || payload[3] !== 0x46)
+    return {}
+  const dv = new DataView(payload.buffer, payload.byteOffset, payload.byteLength)
+  const size = dv.getUint32(4, false)
+  const start = 8
+  if (start + size > payload.length || size < 28)
+    return {}
+  const buf = payload.subarray(start, start + size)
+  const bdv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength)
+  const uniqOff = bdv.getUint32(0, false)
+  const strOff = bdv.getUint32(4, false)
+  const nbItems = bdv.getUint16(16, false)
+  const uniqSize = bdv.getUint16(18, false)
+  const nbDict = bdv.getUint32(20, false)
+  if (nbDict === 0 || uniqOff + uniqSize > buf.length + 4)
+    return {}
+  const uniq = buf.subarray(uniqOff, uniqOff + uniqSize)
+
+  const zstr = (pos: number): string => {
+    const end = buf.indexOf(0, pos)
+    if (end <= pos)
+      return ''
+    let s = ''
+    for (let i = pos; i < end; i++)
+      s += String.fromCharCode(buf[i])
+    return s
+  }
+  const fieldSize: Record<number, number> = {
+    0x10: 1,
+    0x11: 1,
+    0x12: 2,
+    0x13: 2,
+    0x14: 4,
+    0x15: 4,
+    0x16: 8,
+    0x17: 8,
+    0x18: 4,
+    0x19: 8,
+  }
+  const out: Record<string, number> = {}
+  let rec = 24
+  let val = 0
+  for (let i = 0; i < nbItems; i++) {
+    if (rec + 5 > buf.length)
+      break
+    const type = buf[rec]
+    const off = bdv.getUint32(rec + 1, false)
+    rec += 5
+    const key = zstr(strOff + off)
+    const need = fieldSize[type & 0x1F] ?? 0
+    if (need && val + need <= uniq.length)
+      out[key] = readUtfValue(uniq, val, need)
+    if (need)
+      val += need
+  }
+  return out
+}
+
+/**
+ * 提取视频 @SFV 元数据表 (@UTF) 里的数值字段。
+ * 星布谷地 H.264 的 SPS 不带 VUI timing, 需要这里的 framerate_n/framerate_d 才能正确设置 MP4 帧率。
+ */
+export function findVideoInfo(usm: Uint8Array): Record<string, number> {
+  const dv = new DataView(usm.buffer, usm.byteOffset, usm.byteLength)
+  let pos = 0
+  while (pos + 0x20 <= usm.length) {
+    const dsize = dv.getUint32(pos + 4, false)
+    if (dsize < 0x20 || pos + 8 + dsize > usm.length)
+      break
+    const tag = String.fromCharCode(
+      usm[pos] & 0x7f, usm[pos + 1] & 0x7f, usm[pos + 2] & 0x7f, usm[pos + 3] & 0x7f,
+    )
+    const kind = usm[pos + 15] & 3
+    if (kind === 1 && tag === '@SFV') {
+      const plen = dsize - usm[pos + 9] - dv.getUint16(pos + 10, false)
+      if (plen > 0) {
+        const fields = parseUtfFields(usm.subarray(pos + 0x20, pos + 0x20 + plen))
+        if (Object.keys(fields).length)
+          return fields
+      }
+    }
+    pos += dsize + 8
+  }
+  return {}
 }

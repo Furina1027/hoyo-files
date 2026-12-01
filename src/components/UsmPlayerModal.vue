@@ -59,8 +59,14 @@ let gainNode: GainNode | null = null
 let audioBuffer: AudioBuffer | null = null
 let audioSource: AudioBufferSourceNode | null = null
 
-/** 掩码 key (4.4 字符串条目); 4.5 method2 对象条目的音频不走掩码 → 传全零 */
-const maskKeyHex = typeof props.keyEntry === 'string' ? props.keyEntry : '0000000000000000'
+/** 掩码 key: 字符串条目 / {mask} 条目; {aes} 对象条目不使用掩码 → 传全零 */
+const maskKeyHex = typeof props.keyEntry === 'string'
+  ? props.keyEntry
+  : (typeof props.keyEntry === 'object' && props.keyEntry && 'mask' in props.keyEntry)
+      ? props.keyEntry.mask
+      : '0000000000000000'
+/** {mask} 条目即使 key=0 也要按掩码解密 (星布谷地) */
+const useZeroMask = typeof props.keyEntry === 'object' && props.keyEntry !== null && 'mask' in props.keyEntry
 /**
  * HCA 音频 keycode。每个游戏/版本的派生方式不同:
  *   - 4.5 method2 对象条目: 官方下发的独立 audio 字段 (原神 7.1)
@@ -68,7 +74,7 @@ const maskKeyHex = typeof props.keyEntry === 'string' ? props.keyEntry : '000000
  *     与 wasm 流式解码器内部行为一致; 崩铁/绝区零音频是 ADX, 不会走到 HCA 分支)
  * 全零 mask key (明文约定) 不作为 keycode 使用。
  */
-const hcaAudioKeyHex = (typeof props.keyEntry === 'object' && props.keyEntry?.audio)
+const hcaAudioKeyHex = (typeof props.keyEntry === 'object' && props.keyEntry && 'audio' in props.keyEntry && props.keyEntry.audio)
   ? props.keyEntry.audio
   : maskKeyHex !== '0000000000000000' ? maskKeyHex : ''
 
@@ -536,7 +542,7 @@ async function loadAdxAudio(usmBytes: Uint8Array, signal: AbortSignal) {
         ;({ pcm, sampleRate, channels } = parseWavPcm(wav))
       }
       else {
-        const adx = await extractAdxFromChunks(allChunks, chno, maskKeyHex)
+        const adx = await extractAdxFromChunks(allChunks, chno, maskKeyHex, true, useZeroMask)
         ;({ pcm, sampleRate, channels } = decodeAdx(adx))
       }
       const totalSamples = pcm.length / channels
@@ -666,7 +672,7 @@ async function probeVideoFormat(signal: AbortSignal): Promise<'vp9' | 'h264' | '
       const res = await fetch(`${API_BASE}/api/usm-detect?${params}`, { signal })
       if (res.ok) {
         const data = await res.json() as { format?: string }
-        if (data.format === 'vp9' || data.format === 'h264')
+        if (data.format === 'vp9' || data.format === 'h264' || data.format === 'mpeg1')
           return data.format
       }
     }

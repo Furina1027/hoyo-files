@@ -1,0 +1,350 @@
+{
+  "screen_indoor_enc": {
+    "mask": "0000000000000000"
+  },
+  "screen_test_vp9_enc": {
+    "mask": "0000000000000000"
+  },
+  "Cs_55_Task_StarSeedAndAomomo_Illustration_enc": {
+    "mask": "0000000000000000"
+  },
+  "Cs_55_Task_StarSeedAndAomomo_VolumnCloud_enc": {
+    "mask": "0000000000000000"
+  },
+  "Cs_95_Systems_HairDyeingCS_Part01_enc": {
+    "mask": "0000000000000000"
+  },
+  "Cs_96_Systems_HairDyeingCS_Part02_enc": {
+    "mask": "0000000000000000"
+  },
+  "LucaHeart_enc": {
+    "mask": "0000000000000000"
+  },
+  "ClothingDisplay_433_XunMengXingHe_enc": {
+    "mask": "0000000000000000"
+  },
+  "ClothingDisplay_434_XunMengXingChen_enc": {
+    "mask": "0000000000000000"
+  },
+  "ClothingDisplay_438_HuaYeManBu_enc": {
+    "mask": "0000000000000000"
+  },
+  "ClothingDisplay_439_HuaYeYouYou_enc": {
+    "mask": "0000000000000000"
+  },
+  "gamelogo_cn_enc": {
+    "mask": "0000000000000000"
+  },
+  "gamelogo_en_enc": {
+    "mask": "0000000000000000"
+  },
+  "gamelogo_jp_enc": {
+    "mask": "0000000000000000"
+  },
+  "gamelogo_kr_enc": {
+    "mask": "0000000000000000"
+  },
+  "Luca1001_enc": {
+    "mask": "0000000000000000"
+  },
+  "Luca1002_enc": {
+    "mask": "0000000000000000"
+  },
+  "Luca1003_enc": {
+    "mask": "0000000000000000"
+  },
+  "Luca1004_enc": {
+    "mask": "0000000000000000"
+  },
+  "Luca1005_enc": {
+    "mask": "0000000000000000"
+  },
+  "Luca1006_enc": {
+    "mask": "0000000000000000"
+  },
+  "Luca1007_enc": {
+    "mask": "0000000000000000"
+  },
+  "Luca201000_enc": {
+    "mask": "0000000000000000"
+  },
+  "Luca201001_enc": {
+    "mask": "0000000000000000"
+  },
+  "Luca201004_enc": {
+    "mask": "0000000000000000"
+  },
+  "Luca201007_enc": {
+    "mask": "0000000000000000"
+  },
+  "Luca201008_enc": {
+    "mask": "0000000000000000"
+  },
+  "Luca201009_enc": {
+    "mask": "0000000000000000"
+  },
+  "Luca201010_enc": {
+    "mask": "0000000000000000"
+  },
+  "Luca201011_enc": {
+    "mask": "0000000000000000"
+  },
+  "Luca201012_enc": {
+    "mask": "0000000000000000"
+  },
+  "Luca201013_enc": {
+    "mask": "0000000000000000"
+  },
+  "Luca201014_enc": {
+    "mask": "0000000000000000"
+  },
+  "Luca201015_enc": {
+    "mask": "0000000000000000"
+  },
+  "Luca201016_enc": {
+    "mask": "0000000000000000"
+  },
+  "Luca201018_enc": {
+    "mask": "0000000000000000"
+  },
+  "Luca201020_enc": {
+    "mask": "0000000000000000"
+  },
+  "Luca201021_enc": {
+    "mask": "0000000000000000"
+  },
+  "Luca201022_enc": {
+    "mask": "0000000000000000"
+  },
+  "PlanetTree_01_enc": {
+    "mask": "0000000000000000"
+  },
+  "PlanetTree_01": {
+    "mask": "0000000000000000"
+  },
+  "PV_1d0Saijigushi": {
+    "mask": "0000000000000000"
+  },
+  "PV_50_XunMengXingChenPV": {
+    "mask": "0000000000000000"
+  },
+  "PV_53_XunMengXingHePV": {
+    "mask": "0000000000000000"
+  },
+  "PV_65_HuaYeManBuFuZhuang": {
+    "mask": "0000000000000000"
+  },
+  "PV_68_HuaYeYouYouFuZhuang": {
+    "mask": "0000000000000000"
+  },
+  "PV_73_HuaYeXiJuJiaJu": {
+    "mask": "0000000000000000"
+  },
+  "PV_S1BP": {
+    "mask": "0000000000000000"
+  },
+  "promotion_enc": {
+    "mask": "0000000000000000"
+  },
+  "RhythmShow_Default_enc": {
+    "mask": "0000000000000000"
+  },
+  "RhythmShow_Score_enc": {
+    "mask": "0000000000000000"
+  },
+  "RhythmShow_ScoreA_enc": {
+    "mask": "0000000000000000"
+  },
+  "RhythmShow_ScoreB_enc": {
+    "mask": "0000000000000000"
+  },
+  "RhythmShow_ScoreC_enc": {
+    "mask": "0000000000000000"
+  },
+  "RhythmShow_ScoreD_enc": {
+    "mask": "0000000000000000"
+  },
+  "RhythmShow_ScoreS_enc": {
+    "mask": "0000000000000000"
+  },
+  "AshashaniTelephone_enc": {
+    "mask": "0000000000000000"
+  },
+  "DreamPlantTreeGrow_enc": {
+    "mask": "0000000000000000"
+  },
+  "HeXiaJieShao_enc": {
+    "mask": "0000000000000000"
+  },
+  "HouseLevelUpNew_enc": {
+    "mask": "0000000000000000"
+  },
+  "MianDuoLiTelephone_enc": {
+    "mask": "0000000000000000"
+  },
+  "MoersiTelephone_enc": {
+    "mask": "0000000000000000"
+  },
+  "TaFaJieShao_enc": {
+    "mask": "0000000000000000"
+  },
+  "test_download_enc": {
+    "mask": "0000000000000000"
+  },
+  "closeClip_enc": {
+    "mask": "0000000000000000"
+  },
+  "test_enc": {
+    "mask": "0000000000000000"
+  },
+  "Beachcombing_Creep_enc_enc": {
+    "mask": "0000000000000000"
+  },
+  "Beachcombing_Creep_phone_enc": {
+    "mask": "0000000000000000"
+  },
+  "Beachcombing_NoCreep_enc_enc": {
+    "mask": "0000000000000000"
+  },
+  "Beachcombing_NoCreep_phone_enc": {
+    "mask": "0000000000000000"
+  },
+  "Car_SpeedUp_enc": {
+    "mask": "0000000000000000"
+  },
+  "ChoppingTree_enc": {
+    "mask": "0000000000000000"
+  },
+  "ChoppingTree_phone_enc": {
+    "mask": "0000000000000000"
+  },
+  "Dance_1_enc": {
+    "mask": "0000000000000000"
+  },
+  "Dance_2_enc": {
+    "mask": "0000000000000000"
+  },
+  "Dance_3_enc": {
+    "mask": "0000000000000000"
+  },
+  "Dance_4_enc": {
+    "mask": "0000000000000000"
+  },
+  "DancingLobster_Mobile_02_enc": {
+    "mask": "0000000000000000"
+  },
+  "DancingLobster_Mobile_04_enc": {
+    "mask": "0000000000000000"
+  },
+  "DancingLobster_Pc_01_enc": {
+    "mask": "0000000000000000"
+  },
+  "DancingLobster_Pc_03_enc": {
+    "mask": "0000000000000000"
+  },
+  "Fishing_Bite_enc": {
+    "mask": "0000000000000000"
+  },
+  "Fishing_Bite_phone_enc": {
+    "mask": "0000000000000000"
+  },
+  "Fishing_phone_enc": {
+    "mask": "0000000000000000"
+  },
+  "Fishing_Run_enc": {
+    "mask": "0000000000000000"
+  },
+  "Fishing_Run_phone_enc": {
+    "mask": "0000000000000000"
+  },
+  "Furniture_EditorMode_enc": {
+    "mask": "0000000000000000"
+  },
+  "Furniture_Hold_enc": {
+    "mask": "0000000000000000"
+  },
+  "Furniture_Hold_phone_enc": {
+    "mask": "0000000000000000"
+  },
+  "InsectCatching_enc": {
+    "mask": "0000000000000000"
+  },
+  "InsectCatching_phone_enc": {
+    "mask": "0000000000000000"
+  },
+  "Mining_enc": {
+    "mask": "0000000000000000"
+  },
+  "Mining_phone_enc": {
+    "mask": "0000000000000000"
+  },
+  "NPC_StarseaWork_enc": {
+    "mask": "0000000000000000"
+  },
+  "Passerby_Fade_enc": {
+    "mask": "0000000000000000"
+  },
+  "Passerby_Grow_enc": {
+    "mask": "0000000000000000"
+  },
+  "PickUp_enc": {
+    "mask": "0000000000000000"
+  },
+  "PickUp_phone_enc": {
+    "mask": "0000000000000000"
+  },
+  "Plant_Crop_enc": {
+    "mask": "0000000000000000"
+  },
+  "Plant_Crop_phone_enc": {
+    "mask": "0000000000000000"
+  },
+  "PlayerIntimacy_01_enc": {
+    "mask": "0000000000000000"
+  },
+  "RollerBrush_enc": {
+    "mask": "0000000000000000"
+  },
+  "RollerBrush_phone_enc": {
+    "mask": "0000000000000000"
+  },
+  "ShakeTree_enc": {
+    "mask": "0000000000000000"
+  },
+  "ShakeTree_phone_enc": {
+    "mask": "0000000000000000"
+  },
+  "Shovel_Easy_enc": {
+    "mask": "0000000000000000"
+  },
+  "Shovel_Easy_phone_enc": {
+    "mask": "0000000000000000"
+  },
+  "Shovel_Hard_enc": {
+    "mask": "0000000000000000"
+  },
+  "Shovel_Hard_phone_enc": {
+    "mask": "0000000000000000"
+  },
+  "Snowball1001_enc": {
+    "mask": "0000000000000000"
+  },
+  "Snowball1002_enc": {
+    "mask": "0000000000000000"
+  },
+  "Snowball1003_enc": {
+    "mask": "0000000000000000"
+  },
+  "Snowball1004_enc": {
+    "mask": "0000000000000000"
+  },
+  "Snowball1005_enc": {
+    "mask": "0000000000000000"
+  },
+  "TidalFishing_enc": {
+    "mask": "0000000000000000"
+  },
+  "TidalFishing_phone_enc": {
+    "mask": "0000000000000000"
+  }
+}

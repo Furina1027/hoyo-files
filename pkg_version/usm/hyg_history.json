@@ -1,0 +1,1394 @@
+{
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/BP/screen_indoor_enc.usm": {
+    "filename": "screen_indoor_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "7b6f266daf2b24a28ce9ac5aa1ff34c4",
+        "size": 29736928
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/BP/screen_test_vp9_enc.usm": {
+    "filename": "screen_test_vp9_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "37b7300e3d48fc8ddea1e8dd04ced3e9",
+        "size": 13826304
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/CG/Cutscene/Cs_55_Task_StarSeedAndAomomo_Illustration_enc.usm": {
+    "filename": "Cs_55_Task_StarSeedAndAomomo_Illustration_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "19f7ff5471423b46b1bd12b59069ef21",
+        "size": 63865696
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/CG/Cutscene/Cs_55_Task_StarSeedAndAomomo_VolumnCloud_enc.usm": {
+    "filename": "Cs_55_Task_StarSeedAndAomomo_VolumnCloud_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "ceb56e66a2aebe164729accf51afce67",
+        "size": 8011136
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/CG/Cutscene/Cs_95_Systems_HairDyeingCS_Part01_enc.usm": {
+    "filename": "Cs_95_Systems_HairDyeingCS_Part01_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "6a465552ffed47cbbe693f1283246193",
+        "size": 3504096
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/CG/Cutscene/Cs_96_Systems_HairDyeingCS_Part02_enc.usm": {
+    "filename": "Cs_96_Systems_HairDyeingCS_Part02_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "1f301e9ef453738478abb0c7d06411d4",
+        "size": 903104
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/CG/Cutscene/LucaHeart/LucaHeart_enc.usm": {
+    "filename": "LucaHeart_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "8e95aef3e1f4cef17590f5bd4358b8fc",
+        "size": 15027936
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/ClothingDisplay/ClothingDisplay_433_XunMengXingHe_enc.usm": {
+    "filename": "ClothingDisplay_433_XunMengXingHe_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "6c1cbd548d9be1894cce714ae344ece8",
+        "size": 18858912
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/ClothingDisplay/ClothingDisplay_434_XunMengXingChen_enc.usm": {
+    "filename": "ClothingDisplay_434_XunMengXingChen_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "f396ae4562eb62691dddf37f68782fdd",
+        "size": 18238016
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/ClothingDisplay/ClothingDisplay_438_HuaYeManBu_enc.usm": {
+    "filename": "ClothingDisplay_438_HuaYeManBu_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "43c84c1c3ce3f762768b4ecdb318a8c0",
+        "size": 18733120
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/ClothingDisplay/ClothingDisplay_439_HuaYeYouYou_enc.usm": {
+    "filename": "ClothingDisplay_439_HuaYeYouYou_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "04611890b2bb2badd2ca607590a67ed3",
+        "size": 18876832
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/GameLogo/gamelogo_cn_enc.usm": {
+    "filename": "gamelogo_cn_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "a3128d82d9e5a01dc680f7e06e113837",
+        "size": 3246304
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/GameLogo/gamelogo_en_enc.usm": {
+    "filename": "gamelogo_en_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "f52c217c78f237ffeff1a3d90781f52a",
+        "size": 3216000
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/GameLogo/gamelogo_jp_enc.usm": {
+    "filename": "gamelogo_jp_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "5832829f65347212ece1a081893ca6c4",
+        "size": 3344512
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/GameLogo/gamelogo_kr_enc.usm": {
+    "filename": "gamelogo_kr_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "38fad2d6adae712b9106f89a80455519",
+        "size": 3776448
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Luca/Luca1001_enc.usm": {
+    "filename": "Luca1001_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "cc089eeade6b71b0096b24ea1fbf1e71",
+        "size": 3055424
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Luca/Luca1002_enc.usm": {
+    "filename": "Luca1002_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "5992bbc5e61b7801962fa647060eaeec",
+        "size": 4245536
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Luca/Luca1003_enc.usm": {
+    "filename": "Luca1003_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "3104f7d11f793dab69f4667163ee9356",
+        "size": 4009344
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Luca/Luca1004_enc.usm": {
+    "filename": "Luca1004_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "8b3fc4b0b592167adbe8d59d62d8fd4f",
+        "size": 3269696
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Luca/Luca1005_enc.usm": {
+    "filename": "Luca1005_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "b01603243d372efe9f148074ecae8ad3",
+        "size": 3729248
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Luca/Luca1006_enc.usm": {
+    "filename": "Luca1006_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "66c3c9016bd13017aa35c014d36e217d",
+        "size": 3743680
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Luca/Luca1007_enc.usm": {
+    "filename": "Luca1007_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "98d37e8ddee6ba6260dcd204b893fc2f",
+        "size": 3833504
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Luca/Luca201000_enc.usm": {
+    "filename": "Luca201000_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "d969ba35e1b1dad038a946ebb30976e5",
+        "size": 5060576
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Luca/Luca201001_enc.usm": {
+    "filename": "Luca201001_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "434cd1ab95661d38b1050e5fe01168ff",
+        "size": 4296640
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Luca/Luca201004_enc.usm": {
+    "filename": "Luca201004_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "35b709ff78fcbf78a14284e11f591529",
+        "size": 5139328
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Luca/Luca201007_enc.usm": {
+    "filename": "Luca201007_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "7d6d54eefd3b4d2697cb1720d72ddbb9",
+        "size": 10599264
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Luca/Luca201008_enc.usm": {
+    "filename": "Luca201008_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "45c080eecc145fb7b5d2dcb95af04d7d",
+        "size": 3596320
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Luca/Luca201009_enc.usm": {
+    "filename": "Luca201009_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "dff3292b939c9ecc721b6a92244c4dab",
+        "size": 5305728
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Luca/Luca201010_enc.usm": {
+    "filename": "Luca201010_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "99fddded0af484e02ae8c2fb87efb545",
+        "size": 4966656
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Luca/Luca201011_enc.usm": {
+    "filename": "Luca201011_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "61569eb05fe342d6e0350b9495f03eb1",
+        "size": 2172896
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Luca/Luca201012_enc.usm": {
+    "filename": "Luca201012_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "b7d597fb55e1f5760f71605248241344",
+        "size": 4067488
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Luca/Luca201013_enc.usm": {
+    "filename": "Luca201013_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "5dd3480a65ffb88367703bcae70a1eef",
+        "size": 4708640
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Luca/Luca201014_enc.usm": {
+    "filename": "Luca201014_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "6806145a232d53131a1949675a31d814",
+        "size": 3426880
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Luca/Luca201015_enc.usm": {
+    "filename": "Luca201015_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "836c53ce34274449c47860c1bedab71a",
+        "size": 2881696
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Luca/Luca201016_enc.usm": {
+    "filename": "Luca201016_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "d8e5b463316797e5129ffaa6b292cbcc",
+        "size": 2838304
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Luca/Luca201018_enc.usm": {
+    "filename": "Luca201018_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "29d6bcba6c51ebc11246bfb6430da07f",
+        "size": 4614304
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Luca/Luca201020_enc.usm": {
+    "filename": "Luca201020_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "e2c2089d5db72e1e6e5491b7cca0afdb",
+        "size": 2493920
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Luca/Luca201021_enc.usm": {
+    "filename": "Luca201021_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "0a587c6fd9cdfb30dbe621fdcc23cfc8",
+        "size": 4001760
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Luca/Luca201022_enc.usm": {
+    "filename": "Luca201022_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "1240944099450bfb29e7f3ad9604e45d",
+        "size": 5227936
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/PlanetTree/PlanetTree_01_enc.usm": {
+    "filename": "PlanetTree_01_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "4f25f294d36cef6cfab899624fa752fc",
+        "size": 2812992
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/PlanetTree/PlanetTree_01.usm": {
+    "filename": "PlanetTree_01.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "20a6929bbedfe1a18301645a696e9e01",
+        "size": 1458112
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/PV/Cutscene/PV_1d0Saijigushi.usm": {
+    "filename": "PV_1d0Saijigushi.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "62e558d44168d4be19c85434256ba8ac",
+        "size": 73520544
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/PV/Cutscene/PV_50_XunMengXingChenPV.usm": {
+    "filename": "PV_50_XunMengXingChenPV.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "aa6fd780efd39ee0d0d79869d624c79d",
+        "size": 50444128
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/PV/Cutscene/PV_53_XunMengXingHePV.usm": {
+    "filename": "PV_53_XunMengXingHePV.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "702e13768fedfc799e483c7097c7f2c5",
+        "size": 52266816
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/PV/Cutscene/PV_65_HuaYeManBuFuZhuang.usm": {
+    "filename": "PV_65_HuaYeManBuFuZhuang.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "97be564e5fde9124c662377327da7dd2",
+        "size": 248992
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/PV/Cutscene/PV_68_HuaYeYouYouFuZhuang.usm": {
+    "filename": "PV_68_HuaYeYouYouFuZhuang.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "5dfee1d4230e9f8b7dca66d1651c2240",
+        "size": 249376
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/PV/Cutscene/PV_73_HuaYeXiJuJiaJu.usm": {
+    "filename": "PV_73_HuaYeXiJuJiaJu.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "18bef3be1eb2cf3ff2755e8b3b404df8",
+        "size": 42672928
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/PV/Cutscene/PV_S1BP.usm": {
+    "filename": "PV_S1BP.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "3a31108b85dbf8d898b28ae99d9ce4f2",
+        "size": 5658592
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Register/promotion_enc.usm": {
+    "filename": "promotion_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "19ed6a70b7e96619e0999b4149db4545",
+        "size": 53186656
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/RhythmShow/RhythmShow_Default_enc.usm": {
+    "filename": "RhythmShow_Default_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "81d952a48dcd23a7da2c383f2ff95dc4",
+        "size": 6496864
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/RhythmShow/RhythmShow_Score_enc.usm": {
+    "filename": "RhythmShow_Score_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "d3b3f414e47c6845f5f94a882ad7927a",
+        "size": 3693760
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/RhythmShow/RhythmShow_ScoreA_enc.usm": {
+    "filename": "RhythmShow_ScoreA_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "2925d69d633efc5015a0a85b391b61d0",
+        "size": 3415616
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/RhythmShow/RhythmShow_ScoreB_enc.usm": {
+    "filename": "RhythmShow_ScoreB_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "c19a734d21d71e54c08a4f80ebb8ad2f",
+        "size": 3413728
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/RhythmShow/RhythmShow_ScoreC_enc.usm": {
+    "filename": "RhythmShow_ScoreC_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "1bab28e1cdbc1f15601688b538683f4e",
+        "size": 3418464
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/RhythmShow/RhythmShow_ScoreD_enc.usm": {
+    "filename": "RhythmShow_ScoreD_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "7b4a27204f0addfb493793a4fbd0f1e3",
+        "size": 3400032
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/RhythmShow/RhythmShow_ScoreS_enc.usm": {
+    "filename": "RhythmShow_ScoreS_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "1adbcc96ad8f15b3b79b687d0bf74821",
+        "size": 3421248
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Task/AshashaniTelephone_enc.usm": {
+    "filename": "AshashaniTelephone_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "41817261e17059afec345a292b0a50a4",
+        "size": 3610464
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Task/DreamPlantTreeGrow_enc.usm": {
+    "filename": "DreamPlantTreeGrow_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "c389e8ffb021b811e1ad29b38c9fc6d9",
+        "size": 24186048
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Task/HeXiaJieShao_enc.usm": {
+    "filename": "HeXiaJieShao_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "71f371fdfc083ac5d2a385f47d768e0d",
+        "size": 10573024
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Task/HouseLevelUpNew_enc.usm": {
+    "filename": "HouseLevelUpNew_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "55ffd47dcb7919c844d15c5cd957e351",
+        "size": 22253568
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Task/MianDuoLiTelephone_enc.usm": {
+    "filename": "MianDuoLiTelephone_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "01a4f5e3cad435dc773c3327d8176c29",
+        "size": 399328
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Task/MoersiTelephone_enc.usm": {
+    "filename": "MoersiTelephone_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "42cd852388238db4a02bade477136d1c",
+        "size": 1796256
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Task/TaFaJieShao_enc.usm": {
+    "filename": "TaFaJieShao_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "046e495252b9ff386f0c64b94c064cd0",
+        "size": 7666656
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/test_download_enc.usm": {
+    "filename": "test_download_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "0e8ffb84bf9870cee313759fa42c75ae",
+        "size": 8483136
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Test/closeClip_enc.usm": {
+    "filename": "closeClip_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "66d0f211ba9a12694120a7c85786bc9b",
+        "size": 1776064
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Test/test_enc.usm": {
+    "filename": "test_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "8b0d091aa2392497560938406cb4e294",
+        "size": 946624
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/Beachcombing_Creep_enc_enc.usm": {
+    "filename": "Beachcombing_Creep_enc_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "85ab702863607ceabd302e68786a9ce9",
+        "size": 5795968
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/Beachcombing_Creep_phone_enc.usm": {
+    "filename": "Beachcombing_Creep_phone_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "6965467212ca21407d2381c3328f8ccb",
+        "size": 5780832
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/Beachcombing_NoCreep_enc_enc.usm": {
+    "filename": "Beachcombing_NoCreep_enc_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "2de0366ef11f051963dd250c92171b20",
+        "size": 3532512
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/Beachcombing_NoCreep_phone_enc.usm": {
+    "filename": "Beachcombing_NoCreep_phone_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "cee1eb9cd0fd784beefb90e08779d215",
+        "size": 3543552
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/Car_SpeedUp_enc.usm": {
+    "filename": "Car_SpeedUp_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "dff3a08f857bd61381dacbfd46da46a6",
+        "size": 2243072
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/ChoppingTree_enc.usm": {
+    "filename": "ChoppingTree_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "436e6d8e82352f4ebc2b60b1eb2d6f3e",
+        "size": 3177792
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/ChoppingTree_phone_enc.usm": {
+    "filename": "ChoppingTree_phone_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "5054191761c3aac93e9a7792a10cc0de",
+        "size": 3195456
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/Dance_1_enc.usm": {
+    "filename": "Dance_1_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "c878da8e8e24083f502ee8d23911f09d",
+        "size": 1764768
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/Dance_2_enc.usm": {
+    "filename": "Dance_2_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "74cf08089a1311c65ecddbf7eebf9180",
+        "size": 1293792
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/Dance_3_enc.usm": {
+    "filename": "Dance_3_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "561f27ac86b2a364ee83fd62e892f73c",
+        "size": 1894848
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/Dance_4_enc.usm": {
+    "filename": "Dance_4_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "de7a44fe89c17aacc15bc99cbe00d74e",
+        "size": 2521984
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/DancingLobster_Mobile_02_enc.usm": {
+    "filename": "DancingLobster_Mobile_02_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "c45229cc792fd8677e69f842adeb3880",
+        "size": 4622848
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/DancingLobster_Mobile_04_enc.usm": {
+    "filename": "DancingLobster_Mobile_04_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "3c7878dac410b65a3393b724856dde61",
+        "size": 3265056
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/DancingLobster_Pc_01_enc.usm": {
+    "filename": "DancingLobster_Pc_01_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "553cc12784c19f08293ee30b15db1529",
+        "size": 3427552
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/DancingLobster_Pc_03_enc.usm": {
+    "filename": "DancingLobster_Pc_03_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "194f9793b88bd64e1378bed348fbe837",
+        "size": 3352960
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/Fishing_Bite_enc.usm": {
+    "filename": "Fishing_Bite_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "4ac97338ff65f71c261b670ac7667ddb",
+        "size": 11192320
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/Fishing_Bite_phone_enc.usm": {
+    "filename": "Fishing_Bite_phone_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "a3aa674a8ce7b63b270dd6d72e312000",
+        "size": 11176512
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/Fishing_phone_enc.usm": {
+    "filename": "Fishing_phone_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "50f00128b00dffef464757b256f0ccb2",
+        "size": 34271296
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/Fishing_Run_enc.usm": {
+    "filename": "Fishing_Run_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "c6c30803776e3163415c813516ee9d7b",
+        "size": 7463296
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/Fishing_Run_phone_enc.usm": {
+    "filename": "Fishing_Run_phone_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "507ef20fc24f6222a652e9c9c06dfb73",
+        "size": 7470176
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/Furniture_EditorMode_enc.usm": {
+    "filename": "Furniture_EditorMode_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "03f01741d520af47bbade7495e0277a3",
+        "size": 3814304
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/Furniture_Hold_enc.usm": {
+    "filename": "Furniture_Hold_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "2bf22e25a5e459dbe6c24db9455ae783",
+        "size": 7375136
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/Furniture_Hold_phone_enc.usm": {
+    "filename": "Furniture_Hold_phone_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "da48ac877d90391ace63851b0ee1e31b",
+        "size": 7338336
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/InsectCatching_enc.usm": {
+    "filename": "InsectCatching_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "5362a0ab890e5aa035905ef2b4fa412e",
+        "size": 2907296
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/InsectCatching_phone_enc.usm": {
+    "filename": "InsectCatching_phone_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "e0f60343ecfd6c8b0aba510d5641a040",
+        "size": 2915168
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/Mining_enc.usm": {
+    "filename": "Mining_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "65249f62c748c71e59bc99581f18e1b6",
+        "size": 3208352
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/Mining_phone_enc.usm": {
+    "filename": "Mining_phone_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "29ede8f21ed7317112b446c97347489f",
+        "size": 3217248
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/NPC_StarseaWork_enc.usm": {
+    "filename": "NPC_StarseaWork_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "fb1cb4e49e550f332b42a3e7e322e1af",
+        "size": 8827552
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/Passerby_Fade_enc.usm": {
+    "filename": "Passerby_Fade_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "bdddf09aed6de128ccbfd231e702ef3d",
+        "size": 3139296
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/Passerby_Grow_enc.usm": {
+    "filename": "Passerby_Grow_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "4e1520ca491ce942f77eb9c383580a27",
+        "size": 3088768
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/PickUp_enc.usm": {
+    "filename": "PickUp_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "19fa8240412fd3613d69fcfb60f78f42",
+        "size": 2267200
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/PickUp_phone_enc.usm": {
+    "filename": "PickUp_phone_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "c1dbb534e92d343918d1b71f5717d679",
+        "size": 2267200
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/Plant_Crop_enc.usm": {
+    "filename": "Plant_Crop_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "51b7c382ca0e125a0395b3a26c4f3919",
+        "size": 7522944
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/Plant_Crop_phone_enc.usm": {
+    "filename": "Plant_Crop_phone_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "0d9259958546a4389acd7bfc36944f02",
+        "size": 7532128
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/PlayerIntimacy_01_enc.usm": {
+    "filename": "PlayerIntimacy_01_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "a2bf4784de89a3ce0bace4b7ecc5c62d",
+        "size": 1672992
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/RollerBrush_enc.usm": {
+    "filename": "RollerBrush_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "b1ac0373d929ed81b18badd524500bb2",
+        "size": 3922784
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/RollerBrush_phone_enc.usm": {
+    "filename": "RollerBrush_phone_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "8900e282a34f86350d79744f99c68bfe",
+        "size": 3932928
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/ShakeTree_enc.usm": {
+    "filename": "ShakeTree_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "13decab6edc75881b4bd3ffcee457074",
+        "size": 1249568
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/ShakeTree_phone_enc.usm": {
+    "filename": "ShakeTree_phone_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "33398712d18c5d609d5872d1799b0b0e",
+        "size": 1225280
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/Shovel_Easy_enc.usm": {
+    "filename": "Shovel_Easy_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "715cb551a8293030ebb41f5ef6ac6bb9",
+        "size": 4436960
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/Shovel_Easy_phone_enc.usm": {
+    "filename": "Shovel_Easy_phone_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "646f205abc2780090a967b560ff5ac8c",
+        "size": 4435456
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/Shovel_Hard_enc.usm": {
+    "filename": "Shovel_Hard_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "af7e2ac30ba4cf42f60ef613b0f47590",
+        "size": 5978944
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/Shovel_Hard_phone_enc.usm": {
+    "filename": "Shovel_Hard_phone_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "dc04eb444064e4d61a92d8a6b6dc2c23",
+        "size": 6042528
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/Snowball1001_enc.usm": {
+    "filename": "Snowball1001_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "8276085aa1909ed13b7948d1c2b9ba70",
+        "size": 4360096
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/Snowball1002_enc.usm": {
+    "filename": "Snowball1002_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "8a37612575ec8728a2877d153c53bb37",
+        "size": 1724384
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/Snowball1003_enc.usm": {
+    "filename": "Snowball1003_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "05e6e165f7e7867f9e5843e8b3b961cd",
+        "size": 3979648
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/Snowball1004_enc.usm": {
+    "filename": "Snowball1004_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "21006a4517959ba9d3eafefb9a597e57",
+        "size": 2233760
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/Snowball1005_enc.usm": {
+    "filename": "Snowball1005_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "10e7ac544cc21bcd8a4877999c354aac",
+        "size": 8069856
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/TidalFishing_enc.usm": {
+    "filename": "TidalFishing_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "75eea21b626e1668b80b14e51ff81f2e",
+        "size": 13989504
+      }
+    ]
+  },
+  "PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets/Tutorial/TidalFishing_phone_enc.usm": {
+    "filename": "TidalFishing_phone_enc.usm",
+    "state": "AVAILABLE",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "state": "AVAILABLE",
+        "md5": "f59527a119d09afe2d1b6630257953dd",
+        "size": 9342528
+      }
+    ]
+  }
+}

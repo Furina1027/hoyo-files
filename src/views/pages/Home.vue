@@ -40,7 +40,13 @@ const latestHasNoPackage = computed(() => {
     return false
   const hasFull = !!vd.game?.full
   const hasSegments = !!(vd.game?.segments && vd.game.segments.length > 0)
-  return !hasFull && !hasSegments
+  if (hasFull || hasSegments)
+    return false
+  // 从未分发过压缩包的游戏 (如星布谷地) 没有“从 X 起停止使用压缩包”一说,
+  // 只有当历史上确实存在过压缩包版本时才提示。
+  return Object.values(versionsQuery.data.value).some(v =>
+    !!v?.game?.full || !!(v?.game?.segments && v.game.segments.length > 0),
+  )
 })
 
 const supportUsmDecode = computed(() => currentGame.value?.features?.includes('usm-decode') ?? false)

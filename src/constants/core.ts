@@ -27,6 +27,14 @@ export const GameList: GameConfig[] = [
     features: ['usm-decode'],
   },
   {
+    id: 'hyg',
+    name: '星布谷地',
+    pages: ['home', 'files', 'version-compare', 'predownload', 'usm-history'],
+    domains: ['autopatchcn.hygxbgd.com'],
+    audioLangs: ['zh-cn', 'en-us', 'ja-jp', 'ko-kr'],
+    features: ['usm-decode'],
+  },
+  {
     id: 'bh3',
     name: '崩坏3',
     pages: ['home', 'files', 'version-compare', 'predownload'],

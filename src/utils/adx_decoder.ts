@@ -108,7 +108,7 @@ function interleave(planar: Int16Array, channels: number, totalSamples: number, 
  * 从已解析的 USM chunk 列表提取指定 chno 的 ADX 音频流。
  * 供调用方对整份 USM 只 parseUsmChunks 一次后按通道复用。
  */
-export async function extractAdxFromChunks(chunks: UsmChunk[], chno: number, keyHex: string, decrypt = true): Promise<Uint8Array> {
+export async function extractAdxFromChunks(chunks: UsmChunk[], chno: number, keyHex: string, decrypt = true, maskZero = false): Promise<Uint8Array> {
   const { makeAudioMask, decryptAudio } = await import('./usm_demux.ts')
 
   const parts = chunks
@@ -118,8 +118,8 @@ export async function extractAdxFromChunks(chunks: UsmChunk[], chno: number, key
   if (parts.length === 0)
     throw new Error(`未找到 chno=${chno} 的 @SFA 音频块`)
 
-  // 加密时解密音频 (非零 key)
-  const needDecrypt = decrypt && keyHex && keyHex !== '0000000000000000'
+  // 加密时解密音频: 非零 key, 或 {mask} 条目显式声明零值 key 也加密
+  const needDecrypt = decrypt && !!keyHex && (keyHex !== '0000000000000000' || maskZero)
   const audioMask = needDecrypt ? makeAudioMask(BigInt(`0x${keyHex}`)) : null
 
   const processed = audioMask
@@ -141,11 +141,12 @@ export async function extractAdxFromChunks(chunks: UsmChunk[], chno: number, key
  *
  * @param usm 完整 USM 字节
  * @param chno 音频通道号 (0=第一语言, 1=第二语言, ...)
- * @param keyHex 16 位 hex key (全零=不加密)
+ * @param keyHex 16 位 hex key (全零=不加密; {mask} 零值条目需传 maskZero=true)
  * @param decrypt 是否应用 ADX mask；HCA 原始流必须传 false
+ * @param maskZero keyHex=0 时仍按零值 mask 解密 (星布谷地)
  * @returns ADX 字节流 (可直接传给 decodeAdx)
  */
-export async function extractAdxFromUsm(usm: Uint8Array, chno: number, keyHex: string, decrypt = true): Promise<Uint8Array> {
+export async function extractAdxFromUsm(usm: Uint8Array, chno: number, keyHex: string, decrypt = true, maskZero = false): Promise<Uint8Array> {
   const { parseUsmChunks } = await import('./usm_demux.ts')
-  return extractAdxFromChunks(parseUsmChunks(usm), chno, keyHex, decrypt)
+  return extractAdxFromChunks(parseUsmChunks(usm), chno, keyHex, decrypt, maskZero)
 }

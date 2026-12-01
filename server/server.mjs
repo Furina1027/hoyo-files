@@ -35,21 +35,25 @@ const DATA_ROOT = path.resolve(__dirname, argValue('--data', '../pkg_version'))
 // 游戏实际播放的可能是 Persistent 热更副本（如崩铁 Act3060/3070，其 VIDEO_HDRINFO
 // nonce 与 CDN/StreamingAssets 基线版不同，密钥只对热更副本有效），因此 USM 一律
 // 优先读本地游戏文件：Persistent → StreamingAssets → （否则走 CDN/chunk）。
-// 目录表按游戏配置；游戏安装位置可用环境变量 HSR_GAME_DIR / HK4E_GAME_DIR / NAP_GAME_DIR 覆盖。
+// 目录表按游戏配置；游戏安装位置可用环境变量 HSR_GAME_DIR / HK4E_GAME_DIR / NAP_GAME_DIR / HYG_GAME_DIR 覆盖。
 const GAME_DIRS = {
   hkrpg: process.env.HSR_GAME_DIR || 'E:/miHoYo Launcher/games/Star Rail Game',
   hk4e: process.env.HK4E_GAME_DIR || 'E:/Genshin Impact bilibili/games/Genshin Impact Game',
   nap: process.env.NAP_GAME_DIR || 'E:/miHoYo Launcher/games/ZenlessZoneZero Game',
+  hyg: process.env.HYG_GAME_DIR || 'E:/miHoYo Launcher/games/PetitPlanet Game',
 }
 const GAME_VIDEO_DIRS = {
   hkrpg: ['StarRail_Data/Persistent/Video/Windows', 'StarRail_Data/StreamingAssets/Video/Windows'],
   hk4e: ['YuanShen_Data/Persistent/VideoAssets/StandaloneWindows64', 'YuanShen_Data/StreamingAssets/VideoAssets/StandaloneWindows64'],
   nap: ['ZenlessZoneZero_Data/Persistent/Video/HD', 'ZenlessZoneZero_Data/StreamingAssets/Video/HD'],
+  // 星布谷地: 目前一阶段不播放, 目录先按 StreamingAssets 基线预留 (二阶段验证 Persistent 路径)
+  hyg: ['PetitPlanet_Data/Persistent/GenerateAssets/VideoAssets', 'PetitPlanet_Data/StreamingAssets/GenerateAssets/VideoAssets'],
 }
 const GAME_NAMES = {
   hkrpg: '崩坏：星穹铁道',
   hk4e: '原神',
   nap: '绝区零',
+  hyg: '星布谷地',
 }
 
 // 67_test 在 7.1 已无法正常播放，但资源结构与历史 67 相同。

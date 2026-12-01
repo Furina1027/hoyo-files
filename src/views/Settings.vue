@@ -274,7 +274,7 @@ onMounted(() => {
               v-model="gameDirs[game.id]"
               type="text"
               :placeholder="`${game.name} 游戏根目录 (含 *_Data 文件夹的那一层)`"
-              :title="`填写游戏根目录，例如 D:/Games/${game.name === '原神' ? 'Genshin Impact Game' : game.name === '崩坏：星穹铁道' ? 'Star Rail Game' : 'ZenlessZoneZero Game'}`"
+              :title="`填写游戏根目录，例如 D:/Games/${game.name === '原神' ? 'Genshin Impact Game' : game.name === '崩坏：星穹铁道' ? 'Star Rail Game' : game.name === '星布谷地' ? 'PetitPlanet Game' : 'ZenlessZoneZero Game'}`"
               class="min-w-0 flex-1 rounded-md border border-gray-300 bg-white px-2.5 py-1 text-xs text-gray-700 focus:border-blue-500 focus:outline-none dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200"
               @change="saveGameDir(game.id)"
             >
