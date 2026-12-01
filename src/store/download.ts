@@ -373,7 +373,7 @@ export const useDownload = defineStore('download', () => {
     const reunion67Alias = gameId === 'hk4e' && filePath.replace(/\\/g, '/').split('/').pop()?.toLowerCase() === 'video_reunion_67_test.usm'
 
     if (fmt === 'mpeg1') {
-      // 4.5 TV 类明文 MPEG1: 服务器借 ffmpeg 转码为 MP4 (无音轨)
+      // MPEG-1: 服务器 ffmpeg 转码为 MP4; 星布谷地真实 ADX 音轨会同时封装 AAC (静音轨跳过)
       const t = tasks.value.find(x => x.id === task.id)
       if (t)
         t.name = `${baseName}.mp4`
@@ -411,7 +411,8 @@ export const useDownload = defineStore('download', () => {
       if (t)
         t.name = `${baseName}.webm`
       const webmParams = new URLSearchParams(params)
-      webmParams.set('audio', gameId === 'nap' ? '0' : '1')
+      // 绝区零/星布谷地: USM 内多数无音轨 (星布谷地仅 test_enc 有近静音 ADX), 只导视频
+      webmParams.set('audio', gameId === 'nap' || gameId === 'hyg' ? '0' : '1')
       const res = await fetch(`${API_BASE}/api/usm-webm?${webmParams}`, { signal })
       if (!res.ok) {
         const text = await res.text().catch(() => '')

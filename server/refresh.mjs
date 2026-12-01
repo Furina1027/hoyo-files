@@ -27,6 +27,16 @@ export const GAMES = {
   hk4e: { name: '原神', launcher_id: 'jGHBHlcOq1', game_ids: ['1Z8W5NHUQb'], usm: true },
   hkrpg: { name: '崩坏：星穹铁道', launcher_id: 'jGHBHlcOq1', game_ids: ['64kMb5iAWu'], usm: true },
   nap: { name: '绝区零', launcher_id: 'jGHBHlcOq1', game_ids: ['x6znKlJ0xK'], usm: true },
+  // 星布谷地 (国服正式服): 官方只支持 Sophon 分块 (getGamePackages 返回空数组),
+  // 且 manifest 里没有 pkg_version 自引用条目 —— 清单必须由 manifest 合成,
+  // 否则文件列表 / 版本对比 / USM 历史都读不到数据。
+  hyg: {
+    name: '星布谷地',
+    launcher_id: 'jGHBHlcOq1',
+    game_ids: ['ERYDdvf0w8'],
+    usm: true, // 刷新时同步 USM 历史 (播放/导出走 {mask} key)
+    synthesize_lists: true,
+  },
   bh3: { name: '崩坏3', launcher_id: 'jGHBHlcOq1', game_ids: ['osvnlOc0S8'] },
 }
 
@@ -202,6 +212,8 @@ export async function getBranches(game) {
  * 这是「直链安装包有没有」的唯一判据: major 非空 = 有完整安装包; patches 非空 =
  * 有增量包。注意官方在全量包停发后仍会返回最后一个有全量包的版本 (如原神 5.5.0、
  * 崩铁 4.4.0), 所以调用方必须校验 major.version === 目标版本才能采用。
+ *
+ * 返回 null 表示官方明确没有直链安装包 (如星布谷地仅提供 Sophon 分块)。
  */
 export async function getGamePackages(game) {
   let lastErr
@@ -219,6 +231,10 @@ export async function getGamePackages(game) {
       const list = j.data?.game_packages ?? []
       if (list.length)
         return list[0]
+      // retcode=0 + 空数组 = 官方明确表示该游戏没有直链安装包 (星布谷地仅 Sophon),
+      // 属于合法结果而非接口失败: 返回 null, 不再浪费一次 beta 端点请求。
+      if (j.retcode === 0)
+        return null
       lastErr = new Error(`retcode ${j.retcode} ${j.message}`)
     }
     catch (err) {
@@ -403,10 +419,12 @@ async function buildPredownloadDiff(buildInfo) {
  *   bh3  2 个 manifest  → 完全没有语音分类                            → 只有 1 个
  * 与各游戏官方实际发布的文件数一致。
  *
- * 返回 Map<matching_field, { name, urlPrefix, entry }>, 只含确实存在自引用条目的分类。
+ * 返回 Map<matching_field, { name, urlPrefix, entry } | { name, synthetic, files }>,
+ * 默认只含确实存在自引用条目的分类; synthesizeLists=true 时, 没有自引用条目的
+ * 分类会从 manifest 文件条目合成清单 (官方条目优先, 不受 manifest 顺序影响)。
  * 同一输出文件名只下载一次 (nap 的 mini-* 与常规语音包指向同一文件)。
  */
-async function locateListFileEntries(buildInfo, concurrency = 8) {
+async function locateListFileEntries(buildInfo, concurrency = 8, { synthesizeLists = false } = {}) {
   const manifests = buildInfo.data?.manifests ?? []
   // 只下载可能含清单自引用条目的 manifest。nap 有 118 个, 其中 113 个是活动场景/
   // 影像档案之类的资源分类, 全量解析纯属浪费。
@@ -414,6 +432,8 @@ async function locateListFileEntries(buildInfo, concurrency = 8) {
   const parsed = await mapPool(candidates, concurrency, ref => fetchAndParseManifest(ref))
   const out = new Map()
   const byName = new Map()
+  // name -> { key, files }: 合成清单候选, 循环结束后才采用, 让官方条目优先
+  const synthetic = new Map()
 
   for (const [i, raw] of parsed.entries()) {
     const ref = candidates[i]
@@ -424,8 +444,19 @@ async function locateListFileEntries(buildInfo, concurrency = 8) {
     const msg = ChunkManifestMsg.decode(raw)
     const man = ChunkManifestMsg.toObject(msg, DECODE_OPTS)
     const entry = (man.chuncks ?? []).find(f => !f.is_folder && f.file === name)
-    if (!entry)
+    if (!entry) {
+      // 星布谷地这类仅 Sophon 的游戏: manifest 里没有 pkg_version 自引用条目,
+      // 清单只能从文件条目合成。先记候选, 循环结束后若无官方条目再采用。
+      if (synthesizeLists && !synthetic.has(name)) {
+        synthetic.set(name, {
+          key,
+          files: (man.chuncks ?? [])
+            .filter(f => !f.is_folder)
+            .map(f => ({ remoteName: f.file, md5: f.md5 ?? '', hash: '', fileSize: Number(f.size ?? 0) })),
+        })
+      }
       continue
+    }
     byName.set(name, key)
     out.set(key, {
       name,
@@ -443,6 +474,13 @@ async function locateListFileEntries(buildInfo, concurrency = 8) {
         })),
       },
     })
+  }
+
+  for (const [name, hit] of synthetic) {
+    if (byName.has(name) || !hit.files.length)
+      continue
+    byName.set(name, hit.key)
+    out.set(hit.key, { name, synthetic: true, files: hit.files })
   }
   return out
 }
@@ -508,19 +546,29 @@ function packagesToVersionFields(sidePkg, tag) {
 
 /**
  * 从 getBuild 快照下载该版本的清单文件本体 (pkg_version + 各语言语音包清单)。
- * 清单文件是游戏安装包里的真实文件, 按 chunk 下载后直接落盘, 不能从 manifest 反推。
+ * 清单文件通常是游戏安装包里的真实文件, 按 chunk 下载后直接落盘; 官方 manifest
+ * 不含自引用条目时 (星布谷地等仅 Sophon 的游戏), 由 manifest 的文件条目合成同格式清单。
  */
 async function downloadVersionLists(gameId, dataDir, version, buildInfo, log = () => {}) {
-  const located = await locateListFileEntries(buildInfo)
+  const game = GAMES[gameId]
+  const located = await locateListFileEntries(buildInfo, 8, { synthesizeLists: !!game?.synthesize_lists })
   const listDir = path.join(dataDir, gameId, version)
   fs.mkdirSync(listDir, { recursive: true })
   let total = 0
   for (const [key, hit] of located) {
+    const out = path.join(listDir, hit.name)
+    if (hit.synthetic) {
+      // manifest 的 File 消息没有 xxHash64, hash 留空 (仅 FileInfoPanel 按需展示)
+      const lines = [...hit.files].sort((a, b) => a.remoteName.localeCompare(b.remoteName))
+      fs.writeFileSync(out, `${lines.map(l => JSON.stringify(l)).join('\n')}\n`, 'utf-8')
+      total += lines.length
+      log(`[${gameId}]   ${hit.name} (${key}): 由 manifest 合成 ${lines.length} 条`)
+      continue
+    }
     if (!hit.urlPrefix) {
       log(`[${gameId}]   ${hit.name}: manifest 未提供 chunk_download.url_prefix, 跳过`)
       continue
     }
-    const out = path.join(listDir, hit.name)
     await downloadChunkFile({
       url_prefix: hit.urlPrefix,
       url_suffix: '',
@@ -874,6 +922,7 @@ function synthPredownloadList(dataDir, gameId, pre, log = () => {}) {
  *   - 修改 (两边有但 md5 变): 已有条目追加 {当前, AVAILABLE, md5, size}
  *   - 已存在同版本记录: 幂等跳过; 若官方重发构建导致 md5/size 变化则就地修正
  *   - 不变: 不追加
+ *   - 单版本游戏首次接入 (没有上一版本): 当前版本全部按新增写入, 历史初始化
  *
  * @returns { {version, prev, added, deleted, changed, history_path} }
  */
@@ -921,15 +970,22 @@ export function updateUsmHistory(gameId, dataDir, log = () => {}) {
   }
 
   if (version == null) {
-    if (versions.length < 2)
-      throw new Error(`需要至少 2 个版本才能对比 (当前: ${versions.join(', ') || '无'})`)
+    if (versions.length === 0)
+      throw new Error('没有可用的版本清单')
     version = versions.at(-1)
-    prev = versions.at(-2)
-    log(`[${gameId}] USM 历史: 对比 ${prev} → ${version}`)
+    prev = versions.at(-2) ?? null
+    if (prev == null) {
+      // 新游戏首次接入时只有一个版本, 没有可对比的基线: 视为全部新增,
+      // 让 USM 历史立即可用; 重复刷新由 recordAvailable 的幂等逻辑去重。
+      log(`[${gameId}] USM 历史: 初始化 ${version} (无上一版本)`)
+    }
+    else {
+      log(`[${gameId}] USM 历史: 对比 ${prev} → ${version}`)
+    }
     cur = readUsmFilesFromList(dataDir, gameId, version)
     if (!cur)
       throw new Error(`${version} 的 pkg_version 清单不存在`)
-    old = readUsmFilesFromList(dataDir, gameId, prev)
+    old = prev ? readUsmFilesFromList(dataDir, gameId, prev) : {}
   }
   if (!old)
     throw new Error(`${prev} 的 pkg_version 清单不存在`)
@@ -1522,22 +1578,22 @@ export async function detectUsmBytes(usm, { game = '', file = '', dataDir = null
     return fmt
 
   // 原始探测失败 → 尝试 key 逐 chunk 解密
-  const key = findUsmKey(dataDir, game, file)
-  if (typeof key === 'string' && key && key !== '0000000000000000') {
-    const { mask1, mask2 } = makeVideoMask(BigInt(`0x${key}`))
+  const key = resolveKeyEntry(findUsmKey(dataDir, game, file))
+  if (key.mode === 'mask') {
+    const { mask1, mask2 } = makeVideoMask(BigInt(`0x${key.keyHex}`))
     const decrypted = videoChunks.map(c => decryptVideo(c.data, mask1, mask2))
     const fmt2 = check(decrypted)
     if (fmt2) {
-      log(`[usm] 加密格式探测: ${fmt2} (key ${key})`)
+      log(`[usm] 加密格式探测: ${fmt2} (key ${key.keyHex})`)
       return fmt2
     }
   }
-  else if (key && typeof key === 'object' && key.aes) {
+  else if (key.mode === 'aes') {
     // method2 (AES-CTR, 原神 7.1 / 绝区零 3.3): 解密首个大块后探测
     const nonce = findVideoNonce(usm)
     const first = videoChunks.find(c => c.data.length > 0x400)
     if (nonce && first) {
-      const pt = decryptChunkAesCtr(first.data, Buffer.from(key.aes, 'hex'), nonce, first.frameTime)
+      const pt = decryptChunkAesCtr(first.data, Buffer.from(key.aesHex, 'hex'), nonce, first.frameTime)
       const fmt2 = check([{ data: pt }])
       if (fmt2) {
         log(`[usm] 加密格式探测: ${fmt2} (method2 aes, nonce=${Buffer.from(nonce).toString('hex')})`)
@@ -1568,8 +1624,10 @@ export async function usmToMp4(url, opts = {}) {
 
 /**
  * 解析 key 条目为统一的解密模式。
- * keys.json 值有两种形态:
+ * keys.json 值有三种形态:
  *   - "16位hex" 字符串: 全零=明文, 非零=反馈式 XOR 掩码 (4.4 体系)
+ *   - { mask: "16位hex" } 对象: 反馈式 XOR 掩码; 即使 mask=0 也按掩码解密
+ *     (星布谷地等 key=0 仍加密的游戏)
  *   - { aes: "<32hex>", audio?: "<16hex>" } 对象: method2 (AES-CTR 视频;
  *     原神 7.1 另含 HCA 音频 audio, 绝区零 3.3 无音频字段)
  *     (nonce 不入库 — 每个版本文件各不相同, 从 USM 字节的 VIDEO_HDRINFO 表现读)
@@ -1579,6 +1637,8 @@ function resolveKeyEntry(entry) {
     return { mode: 'plain' }
   if (typeof entry === 'string')
     return entry === '0000000000000000' ? { mode: 'plain' } : { mode: 'mask', keyHex: entry }
+  if (typeof entry === 'object' && entry.mask)
+    return { mode: 'mask', keyHex: String(entry.mask) }
   if (typeof entry === 'object' && entry.aes)
     return { mode: 'aes', aesHex: entry.aes, audioHex: entry.audio ?? '' }
   return { mode: 'plain' }
@@ -1695,8 +1755,9 @@ async function prepareVideoStream(usm, { game = '', file = '', dataDir = null, l
 }
 
 /** MPEG1 裸流 → MP4 (H.264): 借本机 ffmpeg 转码 (4.5 TV 类小视频为明文 MPEG1)。
- *  MP4 封装器要求可寻址输出, 故走临时文件而不是管道。 */
-async function transcodeMpeg1ToMp4(mpegStream, log = () => {}) {
+ *  MP4 封装器要求可寻址输出, 故走临时文件而不是管道。
+ *  audioWav 非空时同时封装一条 AAC 音轨 (星布谷地 MPEG-1 + ADX)。 */
+async function transcodeMpeg1ToMp4(mpegStream, audioWav = null, log = () => {}) {
   const { spawn } = await import('node:child_process')
   const os = await import('node:os')
   const candidates = [
@@ -1720,17 +1781,27 @@ async function transcodeMpeg1ToMp4(mpegStream, log = () => {}) {
   if (!ffmpeg)
     throw new Error('未找到 ffmpeg (MPEG1 转码需要; 可用环境变量 FFMPEG_PATH 指定)')
 
-  const tmpIn = path.join(os.tmpdir(), `hoyo-files_${Date.now()}.mpg`)
-  const tmpOut = path.join(os.tmpdir(), `hoyo-files_${Date.now()}.mp4`)
+  const stamp = `${Date.now()}_${Math.random().toString(16).slice(2)}`
+  const tmpIn = path.join(os.tmpdir(), `hoyo-files_${stamp}.mpg`)
+  const tmpOut = path.join(os.tmpdir(), `hoyo-files_${stamp}.mp4`)
+  const tmpWav = audioWav ? path.join(os.tmpdir(), `hoyo-files_${stamp}.wav`) : null
   fs.writeFileSync(tmpIn, mpegStream)
-  log('[usm] MPEG1 → MP4 转码 (ffmpeg)...')
+  if (audioWav && tmpWav)
+    fs.writeFileSync(tmpWav, audioWav)
+  log(`[usm] MPEG1 → MP4 转码 (ffmpeg${audioWav ? ' + AAC 音轨' : ''})...`)
   try {
     await new Promise((resolve, reject) => {
-      const p = spawn(ffmpeg, [
-        '-y', '-i', tmpIn,
-        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p',
-        tmpOut,
-      ], { stdio: ['ignore', 'ignore', 'pipe'] })
+      const args = ['-y', '-i', tmpIn]
+      if (tmpWav)
+        args.push('-i', tmpWav)
+      args.push('-map', '0:v:0')
+      if (tmpWav)
+        args.push('-map', '1:a:0')
+      args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p')
+      if (tmpWav)
+        args.push('-c:a', 'aac', '-b:a', '160k')
+      args.push('-movflags', '+faststart', tmpOut)
+      const p = spawn(ffmpeg, args, { stdio: ['ignore', 'ignore', 'pipe'] })
       let errText = ''
       p.stderr.on('data', d => (errText += d.toString()))
       p.on('error', reject)
@@ -1748,31 +1819,67 @@ async function transcodeMpeg1ToMp4(mpegStream, log = () => {}) {
   finally {
     try { fs.unlinkSync(tmpIn) } catch { /* 忽略 */ }
     try { fs.unlinkSync(tmpOut) } catch { /* 忽略 */ }
+    if (tmpWav)
+      try { fs.unlinkSync(tmpWav) } catch { /* 忽略 */ }
   }
 }
 
 /**
  * USM 字节 → MP4 (与 hsr_usm2mp4.py 流程一致):
  *   - 只取 @SFV/EVID 视频块 (排除 @SFA 音频块)
- *   - key 决定解密方式: 字符串=掩码 XOR, 对象 {aes}=AES-CTR (method2, 原神 7.1 / 绝区零 3.3), 全零/缺失=明文
- *   - H.264 直接封装; MPEG1 (4.5 TV 类) 借 ffmpeg 转码; VP9 抛错走流式播放
+ *   - key 决定解密方式: 字符串=掩码 XOR, 对象 {mask}=零值掩码, 对象 {aes}=AES-CTR, 全零/缺失=明文
+ *   - H.264 直接封装; MPEG1 (4.5 TV 类/星布谷地) 借 ffmpeg 转码, 有真实 ADX 时同时封装 AAC; VP9 抛错走流式播放
  */
 export async function usmBytesToMp4(usm, { game = '', file = '', dataDir = null, log = () => {} } = {}) {
   const { annexbToMp4 } = await import(pathToFileURL(path.join(__dirname, '../src/utils/h264mux.ts')).href)
 
-  const { format, stream: video } = await prepareVideoStream(usm, { game, file, dataDir, log })
+  const { format, stream: video, chunks } = await prepareVideoStream(usm, { game, file, dataDir, log })
 
   if (format === 'vp9')
     throw new Error('VP9 视频请使用流式播放')
 
   if (format === 'mpeg1') {
-    const mp4 = await transcodeMpeg1ToMp4(video, log)
+    // MPEG1 的 @SFA 可能是真实 ADX (星布谷地 test_download), 也可能是占位静音:
+    // 峰值足够才封装 AAC, 避免给纯视频塞一条空音轨。
+    let audioWav = null
+    if (chunks.some(c => c.type === '@SFA')) {
+      try {
+        const wav = await decodeAudioWav(chunks, { game, file, dataDir, chIndex: 0, log })
+        if (wav) {
+          const { pcm } = parseWavPcm(wav)
+          let peak = 0
+          for (let i = 0; i < pcm.length; i++) {
+            const v = Math.abs(pcm[i])
+            if (v > peak)
+              peak = v
+          }
+          if (peak >= 16) {
+            audioWav = wav
+            log(`[usm] MPEG1 音轨峰值 ${peak}, 随 MP4 封装`)
+          }
+          else {
+            log(`[usm] MPEG1 音轨峰值 ${peak} (静音), 跳过`)
+          }
+        }
+      }
+      catch (err) {
+        log(`[usm] MPEG1 音频不可用: ${err instanceof Error ? err.message : String(err)}`)
+      }
+    }
+    const mp4 = await transcodeMpeg1ToMp4(video, audioWav, log)
     log(`[usm] MP4 (转码) ${mp4.length} 字节`)
     return mp4
   }
 
   log(`[usm] 封装 MP4...`)
-  const mp4 = annexbToMp4(video)
+  // SPS 可能不带 VUI timing (星布谷地 screen_indoor 的 SPS 解析成 30fps,
+  // 实际是 60fps); 以 USM @UTF 的 framerate_n/d 为准, 缺失时回退 30。
+  const { findVideoInfo } = await importUsmDemux()
+  const meta = findVideoInfo(usm)
+  const metaFps = meta.framerate_n && meta.framerate_d ? meta.framerate_n / meta.framerate_d : 0
+  if (metaFps >= 1 && metaFps <= 120)
+    log(`[usm] 使用 USM 元数据帧率 ${metaFps}`)
+  const mp4 = annexbToMp4(video, 30, metaFps >= 1 && metaFps <= 120 ? metaFps : 0)
   log(`[usm] MP4 ${mp4.length} 字节`)
   return mp4
 }

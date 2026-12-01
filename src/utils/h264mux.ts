@@ -275,7 +275,7 @@ function matrix(): Uint8Array {
 }
 
 // ---------- 主转换: Annex-B → MP4 ----------
-export function annexbToMp4(h264: Uint8Array, fallbackFps = 30): Uint8Array {
+export function annexbToMp4(h264: Uint8Array, fallbackFps = 30, fpsOverride = 0): Uint8Array {
   // 全流只扫描一次: NAL 切分结果同时用于找 SPS/PPS 和分组帧
   const nalus = splitAnnexB(h264)
   if (!nalus.length)
@@ -294,7 +294,11 @@ export function annexbToMp4(h264: Uint8Array, fallbackFps = 30): Uint8Array {
     throw new Error('缺少 SPS/PPS')
 
   const spsInfo = parseSps(sps)
-  const frameRate = spsInfo.fps >= 1 && spsInfo.fps <= 120 ? spsInfo.fps : fallbackFps
+  // USM @UTF 的 framerate_n/d 优先: 部分流 (星布谷地 screen_indoor) 的 SPS
+  // 不带 VUI timing, parseSps 会回落到 30, 直接照用会导致时长/速度减半。
+  const frameRate = fpsOverride >= 1 && fpsOverride <= 120
+    ? fpsOverride
+    : spsInfo.fps >= 1 && spsInfo.fps <= 120 ? spsInfo.fps : fallbackFps
   // timescale 取 fps×1000, 每帧 delta=1000, 避免整数取整造成的时长偏差
   const timescale = Math.round(frameRate) * 1000
   const frameDuration = 1000
