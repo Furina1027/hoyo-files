@@ -1377,7 +1377,9 @@
   "GachaPopup_YeShunguang_Start": "00A31F8EF03FBA9A",
   "GachaPopup_YiXuan_Loop": "000C7C802AFA1834",
   "GachaPopup_YiXuan_Start": "00C2991FA72B9339",
-  "Gacha_Alice": "000B1C93C43E3F7E",
+  "Gacha_Alice": {
+    "aes": "e4d259262c6fbfebe98ae7a95577c79d"
+  },
   "Gacha_Anbi": "0084B37351573E25",
   "Gacha_Anton": "00699DCBFF1DBFBC",
   "Gacha_Aria": "005EB2211620A46E",
@@ -1394,12 +1396,16 @@
   "Gacha_Corin": "004D4AAC6857B839",
   "Gacha_Dialyn": "0016236151893711",
   "Gacha_Ellen": "009E2A59E3A93E06",
-  "Gacha_Evelyn": "0082359248A27B55",
+  "Gacha_Evelyn": {
+    "aes": "4c93e8fe1fbb5bddf42a8265d1698269"
+  },
   "Gacha_Grace": "0018682442F9AE0F",
   "Gacha_Harumasa": "00C42E877E44081C",
   "Gacha_Hugo": "0025FC12352AEF6D",
   "Gacha_Jane": "00E0679A45DF771B",
-  "Gacha_Jufufu": "00BD571843EA74A0",
+  "Gacha_Jufufu": {
+    "aes": "96183c1b975fd3487b30ff83dcb5fe61"
+  },
   "Gacha_Koleda": "002FB083C9CD6D5D",
   "Gacha_Koreda": "00CC43395C8148F0",
   "Gacha_Lighter": "000C6FFD3EC34222",
@@ -1453,7 +1459,9 @@
   "Gacha_WeaponContrast_02": "009CB8DE4E572FA8",
   "Gacha_WeaponContrast_03": "00ECFD963B9C43D6",
   "Gacha_WeaponContrast_04": "003E2B5EAB946FE9",
-  "Gacha_WeaponContrast_Alice": "009635EB985B77D2",
+  "Gacha_WeaponContrast_Alice": {
+    "aes": "8365b24f2421d3bd8fcdf12400cb4999"
+  },
   "Gacha_WeaponContrast_Aria": "00DF4CAE09A924E6",
   "Gacha_WeaponContrast_Astra": "00C6C67CA0971DE2",
   "Gacha_WeaponContrast_Azural": "00CA2086C06FBCCC",
@@ -1506,7 +1514,9 @@
   "Gacha_Yeshunguang": "009F2D3E08C0317B",
   "Gacha_YiXuan": "0030E1850073916B",
   "Gacha_Yidhari": "00F24E91B88F29EF",
-  "Gacha_Yuzuha": "007655FC24480636",
+  "Gacha_Yuzuha": {
+    "aes": "1517bbbf2a46039b30ecc4a5e7e20f88"
+  },
   "Gacha_Zhao": "003A8C3EF72B2328",
   "Gacha_ZhuYuan": "00065DA4CE90B505",
   "Galgame_Video_SoundOnly_Green": "00B056A067C0D8A0",
@@ -2902,5 +2912,251 @@
   },
   "Weapon_A_Common_22": {
     "aes": "6950f05da1055d3faad597c321dead3f"
+  },
+  "equirectangular_origin": {
+    "aes": "c9aaf214531807566c17ff59f138afa9"
+  },
+  "C340_EP020B": {
+    "aes": "d844b93ab0c857af8316d92f7b7efd22"
+  },
+  "C340_EP020G": {
+    "aes": "75fad7708c0f3e19e788d99a6a47f246"
+  },
+  "C340_EP040B": {
+    "aes": "761b7ac2845d706d8ac8881c65193886"
+  },
+  "C340_EP040G": {
+    "aes": "82149fc503baae7972abe6ae63515bb3"
+  },
+  "C340_EP043": {
+    "aes": "a3291d563c2ee5e488efeecef194ea12"
+  },
+  "C340_EP050B": {
+    "aes": "afb9e22970a8f5071f0d2ed4f1f536dc"
+  },
+  "C340_EP050G": {
+    "aes": "ebe2e066b9dc6faf59928435011badc8"
+  },
+  "C340_EP060B": {
+    "aes": "965105fc9c6d5d1f44c4ead7d4927311"
+  },
+  "C340_EP060G": {
+    "aes": "0fecdffc55e327632b7b8f642e156a2b"
+  },
+  "C340_EP070B": {
+    "aes": "fcd22176d82a9ac76c198580d26ff43a"
+  },
+  "C340_EP070G": {
+    "aes": "56f233c8b4d6b0aec0db9e54120e4841"
+  },
+  "C340_EP100B": {
+    "aes": "2593b5f6277eee760b14b912ad390156"
+  },
+  "C340_EP100G": {
+    "aes": "83333c5b1797c21a19c29aa4d8acf88e"
+  },
+  "C340_EP110B": {
+    "aes": "999abe78df93a3a70a118039f51c02ef"
+  },
+  "C340_EP110G": {
+    "aes": "a47b51b7e34d711fc54b4fc6c8c7c74f"
+  },
+  "C340_EP005": {
+    "aes": "e016e6f665691d835bc913be263c4104"
+  },
+  "TL_C34_01B": {
+    "aes": "438cf1c87e1b4b262637840571dbce38"
+  },
+  "TL_C34_01G": {
+    "aes": "151f47655aa4bccd785f2fc08390bf75"
+  },
+  "TL_C34_19": {
+    "aes": "017dfccd1caa95f05d3da85b13f8ffc2"
+  },
+  "C340_EP080B": {
+    "aes": "0d5457cd1837645a67fe67d4212b01ce"
+  },
+  "C340_EP080G": {
+    "aes": "09bb2bb28ac96dd26739e67aecd7ead6"
+  },
+  "HadalZone_LayerStart_test": {
+    "aes": "52dad7f7654a4ce8953260f08dce1cca"
+  },
+  "HadalZone_LayerEnd_test": {
+    "aes": "6a7cf09b59d1935e6db2268ed8134f29"
+  },
+  "HadalZone_LayerLoop_test": {
+    "aes": "4c3dacc2f13ac81ba4514efdef92403d"
+  },
+  "C340_EP115": {
+    "aes": "eb6a21b4af143c846b0cab3391171d60"
+  },
+  "C340_EP045G": {
+    "aes": "b452012a58337c131e406846a38a7220"
+  },
+  "C340_EP045B": {
+    "aes": "19158e40f753dd251684af40bf76c558"
+  },
+  "GachaPopup_SunBringer_Start": {
+    "aes": "c6038791f6f937b10e17264bd0ef0c4b"
+  },
+  "GachaPopup_SunBringer_Loop": {
+    "aes": "52dd12ea0181a59da2717ba338217427"
+  },
+  "Role13_01": {
+    "aes": "0672f2c8b6a61a8474f43669ed944369"
+  },
+  "Role55_01": {
+    "aes": "0a8a3ee83c91921dd2181c744f449cd9"
+  },
+  "Weapon_S_1601": {
+    "aes": "ac17b5156671a89fb08c67f1f2a83fb4"
+  },
+  "Weapon_S_1661": {
+    "aes": "1950e4f7a4d7827dd2b8037b558e12ee"
+  },
+  "TL_HSRTactics_00": {
+    "aes": "c78fbc1c358bfdef8a8908ba945c6528"
+  },
+  "TL_HSRTactics_04": {
+    "aes": "0c8fe90027cda87807448126fa3662cc"
+  },
+  "TL_HSRTactics_06": {
+    "aes": "5173b19fd537f5e50e98bb42642a7d58"
+  },
+  "TL_HSRTactics_09": {
+    "aes": "8eb8c3d6ccea9a371db002c3367fa9a0"
+  },
+  "C340_EP000B": {
+    "aes": "0ea6c144651f1b57432deeafe12dfd7c"
+  },
+  "C340_EP000G": {
+    "aes": "b6cf4d360bc17dd839802904f0c9b229"
+  },
+  "BranchingStories_End": {
+    "aes": "aa7e4922ab4b6822b46564c5e33e258c"
+  },
+  "BranchingStories_Loop": {
+    "aes": "5479b96b200fc64a4d2d320eca49bf40"
+  },
+  "BranchingStories_Start": {
+    "aes": "49e60dbe4ed71f032c7799ccc5f39364"
+  },
+  "Role46_01": {
+    "aes": "062c31397f8037a5adfc27c86c08c166"
+  },
+  "AvatarCasualAction3740001": {
+    "aes": "ca1778fc6d83f903e0d502c0527704bd"
+  },
+  "ReverseSwitch_SettingVideo1": {
+    "aes": "b99cf64babb3613728c95afb37ea5a0f"
+  },
+  "ReverseSwitch_SettingVideo2": {
+    "aes": "b152507f70d6481cae08758eaf4e6d33"
+  },
+  "Gacha_Kafka": {
+    "aes": "69ae74977867a7a6d885e87f418a3d26"
+  },
+  "Gacha_Robin": {
+    "aes": "6554af99a63a3e5e90ed38053b1fc345"
+  },
+  "Gacha_Sunbringer": {
+    "aes": "f738a905378703f7da92c8e748e1fa96"
+  },
+  "Gacha_WeaponContrast_Robin": {
+    "aes": "4d423aec65505d658a814a51ef67c5f0"
+  },
+  "AvatarPose0021": {
+    "aes": "e15668fd7c53e69073e19664465c2cf2"
+  },
+  "AvatarPose0022": {
+    "aes": "a5a3648e4a524c9a7aa77cc6b6eba6de"
+  },
+  "AvatarPose0023": {
+    "aes": "83e37b9dd767ecf45709a630a036c783"
+  },
+  "Weapon_S_1651": {
+    "aes": "2c7abc72d9260d646aa09ac8c6a03b99"
+  },
+  "ActivityTastyVideoMenuDecor": {
+    "aes": "4d1eb8bf62a71d90b6c326dbab7c85c8"
+  },
+  "ActivityTastyVideoWallpaper": {
+    "aes": "394c481ab1cbd5421a79a71a5dc5de58"
+  },
+  "Gacha_WeaponContrast_Kafka": {
+    "aes": "009741d18a0e7989f4c6b218a1507f65"
+  },
+  "ActivityZenkovBidKing3_4": {
+    "aes": "f5588282d872fc3f1a6235a5d5ae45ed"
+  },
+  "Gacha_WeaponContrast_Sunbringer": {
+    "aes": "f5b3541767df6f7cf9babc4e13b094df"
+  },
+  "TutorialAvatarVideo1391_4": {
+    "aes": "e23f749a7233f09084df39b35da4ea86"
+  },
+  "TutorialAvatarVideo1391_5": {
+    "aes": "dd7920a0295945f524b8a568231d3e03"
+  },
+  "TutorialMobileReversedSwich_1": {
+    "aes": "c26a8d57d9dd81943e20a8b7a3ac55b5"
+  },
+  "TutorialMobileReversedSwich_2": {
+    "aes": "bdd683655bea008ae792f30e43177480"
+  },
+  "ActivityHSRTacticsMovie3_4": {
+    "aes": "7c64b14d790e49090418761b9d2319a5"
+  },
+  "Role41_01": {
+    "aes": "4ab3abb199ee26c213d25a7ae13b4c34"
+  },
+  "Role43_01": {
+    "aes": "3c4f008446b05a27a67b28f2416ff3b6"
+  },
+  "TutorialAvatarVideo1651_1": {
+    "aes": "aeb4f92c29f49cbd61fcb8c57bfbc62b"
+  },
+  "TutorialAvatarVideo1651_2": {
+    "aes": "6d080fab755f9e008cfb6afba6e16b6a"
+  },
+  "Tutorial_HacMecha_Evade": {
+    "aes": "d98a83066403222a829a6592e40f8764"
+  },
+  "Tutorial_HacMecha_ExQTE": {
+    "aes": "600585552cdce460d25e7a9034080bcb"
+  },
+  "Tutorial_HacMecha_SwitchMode": {
+    "aes": "1f2a83a7270a3150b945dec62f102f37"
+  },
+  "Tutorial_Transgressor_01": {
+    "aes": "cce297a57a7c3fb6097d1e3d7037dd18"
+  },
+  "TutorialAvatarVideo1601_1": {
+    "aes": "7eb0579089598d57e646b1968b24d819"
+  },
+  "TutorialAvatarVideo1601_2": {
+    "aes": "efe95b07ae58ccbf0cdd4217ba24f0a6"
+  },
+  "TutorialAvatarVideo1601_3": {
+    "aes": "d90cbb84f86e77bdfde230fb771cf415"
+  },
+  "TutorialAvatarVideo1331_4": {
+    "aes": "9f59080043ceb913c97a32d1bdc32ac8"
+  },
+  "TutorialAvatarVideo1661_1": {
+    "aes": "ac972c9f0770982d6250f7906b18deda"
+  },
+  "TutorialAvatarVideo1661_2": {
+    "aes": "3b6d89e2867e7042b96aba25910ccfb9"
+  },
+  "Role1601_01": {
+    "aes": "1ceafaf132841e7e3725b3ed1632c164"
+  },
+  "Role1651_01": {
+    "aes": "5433035413626ea3479b7d4a9caae368"
+  },
+  "Role1661_01": {
+    "aes": "15eed889dac73ad3f70fd54c7a72a06e"
   }
 }
