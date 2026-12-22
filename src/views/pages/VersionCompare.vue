@@ -22,7 +22,9 @@ const latestVersion = computed(() => sortedVersionListDesc.value[0] ?? null)
 const diffVersionA = ref<string | null>(null)
 const diffVersionB = ref<string | null>(null)
 const activeAudioLangs = ref<Set<string>>(new Set())
-const loadingAudioLangs = ref<Set<string>>(new Set())
+// 每个语言一个请求令牌: 并发切换时只有最后一次请求能改 loading / 回滚状态,
+// 用 ref<Set> 拷贝会被后完成的旧请求覆盖。
+const loadingAudioLangs = reactive(new Map<string, symbol>())
 
 const diffVersionMainFileLists = ref<Record<string, GameFileRecord[]>>({})
 const diffAudioFileLists = ref<Record<string, Record<string, GameFileRecord[]>>>({})
@@ -31,6 +33,10 @@ const diffVersionErrors = ref<Record<string, string | null>>({})
 const chunkManifestCache = ref<Record<string, ChunkManifest[]>>({})
 const diffVersionLoadTasks = new Map<string, Promise<void>>()
 const diffAudioLoadTasks = new Map<string, Promise<void>>()
+// 切游戏时中止在途的文件列表请求: 只清 Map 不够, 旧游戏的响应回来照样会写。
+let fileListController = new AbortController()
+
+onScopeDispose(() => fileListController.abort())
 
 interface VersionTag {
   label: string
@@ -61,6 +67,8 @@ const versionTagsMap = computed<Map<string, VersionTag[]>>(() => {
 })
 
 function resetDiffState() {
+  fileListController.abort()
+  fileListController = new AbortController()
   diffVersionMainFileLists.value = {}
   diffAudioFileLists.value = {}
   loadingDiffVersions.value = new Set()
@@ -70,14 +78,6 @@ function resetDiffState() {
   diffAudioLoadTasks.clear()
 }
 
-watch(gameId, () => {
-  diffVersionA.value = null
-  diffVersionB.value = null
-  activeAudioLangs.value = new Set()
-  loadingAudioLangs.value = new Set()
-  resetDiffState()
-})
-
 function initDiffVersions() {
   const versions = sortedVersionListDesc.value
   if (versions.length < 2)
@@ -86,7 +86,17 @@ function initDiffVersions() {
   diffVersionA.value = versions[1]
 }
 
-watch(latestVersion, (version) => {
+// gameId 与 latestVersion 合并监听: 切游戏时即使新旧游戏的最新版本号相同
+// (如都有 1.0.0), 也能重新初始化对比版本, 不会停在空白页。
+watch([gameId, latestVersion], ([game, version], previous) => {
+  const previousGame = previous?.[0]
+  if (previousGame && game !== previousGame) {
+    diffVersionA.value = null
+    diffVersionB.value = null
+    activeAudioLangs.value = new Set()
+    loadingAudioLangs.clear()
+    resetDiffState()
+  }
   if (version && (!diffVersionA.value || !diffVersionB.value))
     initDiffVersions()
 }, { immediate: true })
@@ -101,7 +111,7 @@ const browserAudioOptions = computed(() => {
     lang,
     label: AUDIO_LANG_LABELS[lang] ?? lang,
     active: activeAudioLangs.value.has(lang),
-    loading: loadingAudioLangs.value.has(lang),
+    loading: loadingAudioLangs.has(lang),
   }))
 })
 
@@ -110,15 +120,21 @@ function hasDiffMainFileList(version: string) {
 }
 
 function hasDiffAudioFileList(version: string, lang: string) {
-  return Object.hasOwn(diffAudioFileLists.value[version] ?? {}, lang)
+  return diffAudioFileLists.value[version]?.[lang] !== undefined
 }
 
 function mergeFiles(
   mainFiles: GameFileRecord[],
   audioLists: Record<string, GameFileRecord[]>,
+  version: string,
 ) {
   const merged = [...mainFiles]
+  const otherVersion = version === diffVersionA.value ? diffVersionB.value : diffVersionA.value
   for (const lang of activeAudioLangs.value) {
+    // 两个版本都加载了该语言才合并: 只有一侧有数据时, 语音包文件会被误判成
+    // 新增/删除 (对比的其实是同一批文件在两个版本里的差异)。
+    if (!hasDiffAudioFileList(version, lang) || !otherVersion || !hasDiffAudioFileList(otherVersion, lang))
+      continue
     const list = audioLists[lang]
     if (list)
       merged.push(...list)
@@ -131,16 +147,15 @@ async function loadDiffVersionFileList(version: string, force: boolean = false) 
     return
 
   const pendingTask = diffVersionLoadTasks.get(version)
-  if (pendingTask) {
-    await pendingTask
-    if (!force || hasDiffMainFileList(version))
-      return
-  }
+  if (pendingTask)
+    return pendingTask
 
+  const { signal } = fileListController
   const task = (async () => {
-    // 记下这次请求属于哪个游戏。切游戏后 resetDiffState() 只清了 Map, 已经 in-flight
-    // 的请求回来照样会写 —— 而三个游戏都有 1.0.0 / 4.5.0 这类相同版本号, 命中
-    // hasDiffMainFileList 检查后就会拿上一个游戏的文件列表当对比结果。
+    // 记下这次请求属于哪个游戏。切游戏后 resetDiffState() 会 abort,
+    // 已经 in-flight 的请求回来照样会写 —— 而三个游戏都有 1.0.0 / 4.5.0
+    // 这类相同版本号, 命中 hasDiffMainFileList 检查后就会拿上一个游戏的
+    // 文件列表当对比结果。
     const gid = gameId.value
     const nextLoading = new Set(loadingDiffVersions.value)
     nextLoading.add(version)
@@ -148,8 +163,8 @@ async function loadDiffVersionFileList(version: string, force: boolean = false) 
     diffVersionErrors.value = { ...diffVersionErrors.value, [version]: null }
 
     try {
-      const fileList = await fetchFileList(gid, version, 'pkg_version')
-      if (gid !== gameId.value)
+      const fileList = await fetchFileList(gid, version, 'pkg_version', signal)
+      if (signal.aborted || gid !== gameId.value)
         return
       diffVersionMainFileLists.value = {
         ...diffVersionMainFileLists.value,
@@ -157,7 +172,7 @@ async function loadDiffVersionFileList(version: string, force: boolean = false) 
       }
     }
     catch (e) {
-      if (gid !== gameId.value)
+      if (signal.aborted || gid !== gameId.value)
         return
       diffVersionErrors.value = {
         ...diffVersionErrors.value,
@@ -165,12 +180,12 @@ async function loadDiffVersionFileList(version: string, force: boolean = false) 
       }
     }
     finally {
-      if (gid === gameId.value) {
+      if (!signal.aborted) {
         const loading = new Set(loadingDiffVersions.value)
         loading.delete(version)
         loadingDiffVersions.value = loading
+        diffVersionLoadTasks.delete(version)
       }
-      diffVersionLoadTasks.delete(version)
     }
   })()
 
@@ -184,15 +199,14 @@ async function ensureDiffAudioFileList(version: string, lang: string, force: boo
 
   const taskKey = `${version}:${lang}`
   const pendingTask = diffAudioLoadTasks.get(taskKey)
-  if (pendingTask) {
-    await pendingTask
-    if (!force || hasDiffAudioFileList(version, lang))
-      return
-  }
+  if (pendingTask)
+    return pendingTask
 
-  const filename = AUDIO_LANG_FILES[lang]
+  const { signal } = fileListController
   const task = (async () => {
-    const list = await fetchFileList(gameId.value, version, filename)
+    const list = await fetchFileList(gameId.value, version, AUDIO_LANG_FILES[lang], signal)
+    if (signal.aborted)
+      return
     diffAudioFileLists.value = {
       ...diffAudioFileLists.value,
       [version]: {
@@ -208,7 +222,30 @@ async function ensureDiffAudioFileList(version: string, lang: string, force: boo
     await task
   }
   finally {
-    diffAudioLoadTasks.delete(taskKey)
+    if (!signal.aborted)
+      diffAudioLoadTasks.delete(taskKey)
+  }
+}
+
+async function loadDiffAudioLang(lang: string, force: boolean = false) {
+  const a = diffVersionA.value
+  const b = diffVersionB.value
+  if (!a || !b)
+    return
+
+  const request = Symbol(lang)
+  loadingAudioLangs.set(lang, request)
+  const results = await Promise.allSettled(
+    [...new Set([a, b])].map(version => ensureDiffAudioFileList(version, lang, force)),
+  )
+  // 期间又切了语言/版本: 这次请求的结果不再负责 UI 状态。
+  if (loadingAudioLangs.get(lang) !== request)
+    return
+  loadingAudioLangs.delete(lang)
+  if (results.some(result => result.status === 'rejected')) {
+    const next = new Set(activeAudioLangs.value)
+    next.delete(lang)
+    activeAudioLangs.value = next
   }
 }
 
@@ -219,15 +256,13 @@ async function loadDiffSources(force: boolean = false) {
 
   await Promise.all(versions.map(version => loadDiffVersionFileList(version, force)))
 
-  if (!activeAudioLangs.value.size)
-    return
-
-  await Promise.all(
-    versions.flatMap(version => [...activeAudioLangs.value].map(lang => ensureDiffAudioFileList(version, lang, force))),
-  )
+  await Promise.all([...activeAudioLangs.value].map(lang => loadDiffAudioLang(lang, force)))
 }
 
-async function toggleAudioLang(lang: string) {
+function toggleAudioLang(lang: string) {
+  if (loadingAudioLangs.has(lang))
+    return
+
   const active = new Set(activeAudioLangs.value)
   if (active.has(lang)) {
     active.delete(lang)
@@ -237,24 +272,7 @@ async function toggleAudioLang(lang: string) {
 
   active.add(lang)
   activeAudioLangs.value = active
-
-  const loading = new Set(loadingAudioLangs.value)
-  loading.add(lang)
-  loadingAudioLangs.value = loading
-
-  try {
-    await loadDiffSources()
-  }
-  catch {
-    const next = new Set(activeAudioLangs.value)
-    next.delete(lang)
-    activeAudioLangs.value = next
-  }
-  finally {
-    const nextLoading = new Set(loadingAudioLangs.value)
-    nextLoading.delete(lang)
-    loadingAudioLangs.value = nextLoading
-  }
+  loadDiffAudioLang(lang)
 }
 
 watch([diffVersionA, diffVersionB], ([vA, vB], [oldA, oldB]) => {
@@ -287,7 +305,7 @@ function buildDiffSource(version: string | null): FileBrowserSource | null {
   const versionInfo = versionsQuery.data.value?.[version] ?? null
   return {
     version,
-    files: mergeFiles(diffVersionMainFileLists.value[version] ?? [], diffAudioFileLists.value[version] ?? {}),
+    files: mergeFiles(diffVersionMainFileLists.value[version] ?? [], diffAudioFileLists.value[version] ?? {}, version),
     isLoading: loadingDiffVersions.value.has(version),
     error: diffVersionErrors.value[version] ?? null,
     decompressedPath: versionInfo?.decompressed_path ?? null,
@@ -383,6 +401,7 @@ function onBrowserLoad() {
 
       <FileBrowser
         v-if="diffSourceA && diffSourceB"
+        :key="gameId"
         :source-a="diffSourceA"
         :source-b="diffSourceB"
         @load="onBrowserLoad"

@@ -280,6 +280,9 @@ async function loadMainFileList(force: boolean = false) {
 }
 
 async function toggleAudioLang(lang: string) {
+  if (loadingAudioLangs.value.has(lang))
+    return
+
   const active = new Set(activeAudioLangs.value)
   if (active.has(lang)) {
     active.delete(lang)
@@ -551,6 +554,7 @@ function onBrowserLoad() {
 
       <FileBrowser
         v-else-if="activeTab === 'files'"
+        :key="gameId"
         :source-a="currentFileSource"
         @load="onBrowserLoad"
         @toggle-audio="toggleAudioLang"
