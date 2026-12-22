@@ -172,7 +172,7 @@ export async function decryptVideoStreamParts(
   const out = new Uint8Array(usm)
   const applyPart = (c: UsmChunk, part: Uint8Array) => out.set(part, c.data.byteOffset - usm.byteOffset)
 
-  if (keyEntry && typeof keyEntry === 'object') {
+  if (keyEntry && typeof keyEntry === 'object' && 'aes' in keyEntry) {
     // method2: AES-128-CTR, nonce 从 VIDEO_HDRINFO 现读, 每块独立计数器 (frameTime)
     const nonce = findVideoNonce(usm)
     if (!nonce || !nonce.some(b => b !== 0))
@@ -185,6 +185,12 @@ export async function decryptVideoStreamParts(
         : c.data
       applyPart(c, part)
     }
+  }
+  else if (keyEntry && typeof keyEntry === 'object' && 'mask' in keyEntry) {
+    // {mask} 条目 (星布谷地): 即使 mask=0 也按掩码解密, 不能当明文
+    const { mask1, mask2 } = makeVideoMask(BigInt(`0x${keyEntry.mask}`))
+    for (const c of videoChunks)
+      applyPart(c, decryptVideo(c.data, mask1, mask2))
   }
   else if (typeof keyEntry === 'string' && keyEntry && keyEntry !== '0000000000000000') {
     const { mask1, mask2 } = makeVideoMask(BigInt(`0x${keyEntry}`))
