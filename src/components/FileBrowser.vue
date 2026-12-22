@@ -46,7 +46,7 @@ const emit = defineEmits<{
 
 const currentPath = ref<string[]>([])
 const changeTypeFilter = ref<Exclude<ChangeType, 'unchanged'> | null>(null)
-const selectedFile = ref<BrowserFileItem | null>(null)
+const selectedFilePath = ref<string | null>(null)
 
 const sourceA = computed(() => props.sourceA)
 const sourceB = computed(() => props.sourceB ?? null)
@@ -74,27 +74,17 @@ watch(searchQuery, (val) => {
 })
 
 // 只在"数据集真的换了"时重置浏览状态。
-// 原来这里 watch 的是 [version, files, version, files] —— getter 每次返回新数组,
-// Object.is 恒为 false, 于是父组件每重新创建一次 files 数组就触发一次。而
-// Files.vue 的 currentFileSource 依赖 isLoadingFiles / fileLoadError /
-// activeAudioLangs, 加载状态一翻转就 mergeFiles 出新数组 —— 结果点语音包按钮
-// 或点"重新加载"会被弹回根目录、清空搜索框、关掉详情面板。
-// 改用 version(数据集身份) + files.length(内容规模) 两个稳定原始值:
-// 换版本一定会命中 version; 增删语音包一定会命中 length;
-// 而"同样内容重新创建数组"两个值都不变, 不再误触发。
+// 只依赖 version(数据集身份): 切版本一定会命中; 而增删语音包、重新加载同版本
+// 只是 files 数组内容变化, 不再把目录弹回根、清空搜索框、关掉详情面板。
+// 语音包增删后的选中/目录修正由下面 watch(browserFiles) 负责。
 watch(
-  () => [
-    props.sourceA.version,
-    props.sourceB?.version ?? null,
-    props.sourceA.files.length,
-    props.sourceB?.files.length ?? 0,
-  ],
+  [() => props.sourceA.version, () => props.sourceB?.version ?? null],
   () => {
     currentPath.value = []
     searchQuery.value = ''
     debouncedQuery.value = ''
     changeTypeFilter.value = null
-    selectedFile.value = null
+    selectedFilePath.value = null
   },
 )
 
@@ -141,6 +131,28 @@ const browserFiles = computed<BrowserFileItem[]>(() => {
   return result.sort((a, b) => a.remoteName.localeCompare(b.remoteName))
 })
 
+// 选中项按路径派生, 不缓存对象: files 重新加载后详情面板始终对应列表里的最新记录,
+// 选中的文件消失(如关掉语音包)时自动失效。
+const selectedFile = computed(() => {
+  const path = selectedFilePath.value
+  return path ? browserFiles.value.find(file => file.remoteName === path) ?? null : null
+})
+
+watch(browserFiles, (files) => {
+  if (!selectedFile.value)
+    selectedFilePath.value = null
+
+  // 关闭语音包后, 回退到仍有文件的最近一级目录。
+  let path = currentPath.value
+  while (path.length) {
+    const prefix = `${path.join('/')}/`
+    if (files.some(file => file.remoteName.startsWith(prefix)))
+      break
+    path = path.slice(0, -1)
+  }
+  currentPath.value = path
+})
+
 const fileStats = computed(() => {
   if (isDiffMode.value || !filesA.value.length)
     return null
@@ -185,16 +197,16 @@ const diffStats = computed(() => {
 
 function enterFolder(name: string) {
   currentPath.value = [...currentPath.value, name]
-  selectedFile.value = null
+  selectedFilePath.value = null
 }
 
 function navigateTo(index: number) {
   currentPath.value = currentPath.value.slice(0, index)
-  selectedFile.value = null
+  selectedFilePath.value = null
 }
 
 function selectFile(file: BrowserFileItem) {
-  selectedFile.value = selectedFile.value?.remoteName === file.remoteName ? null : file
+  selectedFilePath.value = selectedFilePath.value === file.remoteName ? null : file.remoteName
 }
 
 function getFilename(path: string) {
@@ -442,6 +454,7 @@ const diffFileInfoPanels = computed<FileInfoPanelItem[]>(() => {
               ? 'border-blue-400 bg-blue-50 text-blue-600 dark:bg-blue-900/30 dark:text-blue-400'
               : 'border-gray-200 bg-white text-gray-500 hover:border-gray-300 hover:text-gray-700 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-400 dark:hover:text-gray-200'"
             :disabled="option.loading"
+            :aria-pressed="option.active"
             @click="emit('toggleAudio', option.lang)"
           >
             <LucideLoader2 v-if="option.loading" class="h-3 w-3 animate-spin" />
@@ -684,7 +697,7 @@ const diffFileInfoPanels = computed<FileInfoPanelItem[]>(() => {
         </div>
         <button
           class="rounded p-0.5 text-gray-400 hover:text-gray-600 focus:outline-none dark:hover:text-gray-200"
-          @click="selectedFile = null"
+          @click="selectedFilePath = null"
         >
           <LucideX class="h-4 w-4" />
         </button>
