@@ -3,6 +3,7 @@ import type { ChunkManifest, FileBrowserSource, GameFileRecord, VersionData } fr
 import {
   fetchFileList,
   useChunkInfo,
+  useGameDataRevision,
   useGameVersions,
 } from '@/api/files'
 import { useLatestRequest } from '@/composables/useLatestRequest'
@@ -16,6 +17,7 @@ const gameId = computed(() => route.params.gameId as string)
 const download = useDownload()
 
 const versionsQuery = useGameVersions(gameId)
+const dataRevision = useGameDataRevision(gameId)
 
 const sortedVersionListDesc = computed<string[]>(() => {
   if (!versionsQuery.data.value)
@@ -33,8 +35,15 @@ const mainFileList = ref<GameFileRecord[]>([])
 const audioFileLists = ref<Map<string, GameFileRecord[]>>(new Map())
 const activeAudioLangs = ref<Set<string>>(new Set())
 const loadingAudioLangs = ref<Set<string>>(new Set())
+const mainListReq = useLatestRequest()
+const audioReqSeq = new Map<string, number>()
+let fileStateGeneration = 0
+onScopeDispose(() => mainListReq.abort())
 
 function resetFileState() {
+  mainListReq.abort()
+  mainListReq.begin()
+  fileStateGeneration++
   mainFileList.value = []
   audioFileLists.value = new Map()
   activeAudioLangs.value = new Set()
@@ -249,33 +258,32 @@ const browserAudioOptions = computed(() => {
 
 // 主文件列表是单飞的: 同一时刻只该有一个请求在飞, 新请求直接作废旧的。
 // 否则快速切版本时 4.5.0(慢) 会后到并覆盖 4.4.0(快) 的结果, 而下拉框仍显示 4.4.0。
-const mainListReq = useLatestRequest()
-
-// 语音包允许多语言并发, 所以每个语言各记一个号, 不能共用一个。
-const audioReqSeq = new Map<string, number>()
-
 async function loadMainFileList(force: boolean = false) {
   if (!selectedVersion.value || isLoadingFiles.value)
     return
   if (!force && mainFileList.value.length > 0)
     return
   isLoadingFiles.value = true
+  const generation = fileStateGeneration
+  const game = gameId.value
+  const version = selectedVersion.value
   fileLoadError.value = null
   try {
     const list = await mainListReq.run(signal =>
-      fetchFileList(gameId.value, selectedVersion.value!, 'pkg_version', signal),
+      fetchFileList(game, version, 'pkg_version', signal),
     )
     if (list === undefined)
       return
     mainFileList.value = list
   }
   catch (e) {
-    if ((e as Error).name === 'AbortError')
+    if (generation !== fileStateGeneration || (e as Error).name === 'AbortError')
       return
     fileLoadError.value = (e as Error).message
   }
   finally {
-    isLoadingFiles.value = false
+    if (generation === fileStateGeneration)
+      isLoadingFiles.value = false
   }
 }
 
@@ -305,27 +313,28 @@ async function toggleAudioLang(lang: string) {
   // (md5/size 全错, 点下载必失败)。
   const gid = gameId.value
   const ver = selectedVersion.value!
+  const generation = fileStateGeneration
   const token = (audioReqSeq.get(lang) ?? 0) + 1
   audioReqSeq.set(lang, token)
 
   try {
     const filename = AUDIO_LANG_FILES[lang]
     const list = await fetchFileList(gid, ver, filename)
-    if (gid !== gameId.value || ver !== selectedVersion.value || audioReqSeq.get(lang) !== token)
+    if (generation !== fileStateGeneration || gid !== gameId.value || ver !== selectedVersion.value || audioReqSeq.get(lang) !== token)
       return
     const newMap = new Map(audioFileLists.value)
     newMap.set(lang, list)
     audioFileLists.value = newMap
   }
   catch {
-    if (gid !== gameId.value || ver !== selectedVersion.value || audioReqSeq.get(lang) !== token)
+    if (generation !== fileStateGeneration || gid !== gameId.value || ver !== selectedVersion.value || audioReqSeq.get(lang) !== token)
       return
     const next = new Set(activeAudioLangs.value)
     next.delete(lang)
     activeAudioLangs.value = next
   }
   finally {
-    if (audioReqSeq.get(lang) === token) {
+    if (generation === fileStateGeneration && audioReqSeq.get(lang) === token) {
       const nextLoading = new Set(loadingAudioLangs.value)
       nextLoading.delete(lang)
       loadingAudioLangs.value = nextLoading
@@ -337,6 +346,20 @@ watch(activeTab, (tab) => {
   if (tab === 'files' && mainFileList.value.length === 0 && !isLoadingFiles.value)
     loadMainFileList()
 }, { immediate: true })
+
+watch(dataRevision, () => {
+  if (!sortedVersionListDesc.value.includes(selectedVersion.value ?? '')) {
+    selectedVersion.value = latestVersion.value
+    return
+  }
+  const languages = [...activeAudioLangs.value]
+  resetFileState()
+  if (activeTab.value === 'files') {
+    void loadMainFileList()
+    for (const lang of languages)
+      void toggleAudioLang(lang)
+  }
+})
 
 const chunkVersion = computed(() => {
   if (!selectedVersion.value || !hasChunk.value)

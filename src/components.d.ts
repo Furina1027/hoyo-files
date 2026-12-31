@@ -71,5 +71,6 @@ declare module 'vue' {
     SidePageList: typeof import('./components/layout/SidePageList.vue')['default']
     TagBadge: typeof import('./components/TagBadge.vue')['default']
     UsmPlayerModal: typeof import('./components/UsmPlayerModal.vue')['default']
+    VirtualRows: typeof import('./components/VirtualRows.vue')['default']
   }
 }

@@ -18,10 +18,13 @@ import zlib from 'node:zlib'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { once } from 'node:events'
+import { createHash } from 'node:crypto'
+import os from 'node:os'
 import { fileURLToPath } from 'node:url'
 
-import { assembleUsmFromChunks, detectUsmBytes, detectUsmFormat, downloadPredownloadFiles, gameStatus, GAMES, predownloadChunkInfo, predownloadDir, predownloadSummary, readJsonCached, refreshGame, updateUsmHistory, usmBytesToMkv, usmBytesToMp4, usmBytesToWebm, usmToMp4 } from './refresh.mjs'
+import { assembleUsmFromChunks, detectUsmBytes, detectUsmFormat, downloadPredownloadFiles, gameStatus, GAMES, predownloadChunkInfo, predownloadDir, predownloadSummary, readJsonCached, refreshGame, updateUsmHistory, usmBytesToMkv, usmBytesToMp4, usmBytesToWebm } from './refresh.mjs'
 import { allowedHost, existingFileWithin, fetchCdn, isSafeRelPath, isSafeVersion, isWithin, originAllowed, safeDirectUrl } from './security.mjs'
+import { fileMatches, saveResponse } from './filesystem.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -102,8 +105,7 @@ function knownGameId(raw) {
   return Object.hasOwn(GAMES, id) ? id : ''
 }
 
-// 67_test 在 7.1 已无法正常播放，但资源结构与历史 67 相同。
-// 前端继续显示/请求原文件名；后端静默改取历史 67，前端不暴露这个替换。
+// 67_test 的旧兼容映射只保留给显式 alias=1 请求；精确历史版本请求永远不替换资源。
 const USM_BACKEND_ALIASES = {
   hk4e: {
     'video_reunion_67_test.usm': {
@@ -114,12 +116,12 @@ const USM_BACKEND_ALIASES = {
   },
 }
 
-function resolveUsmBackendRequest(game, file, version = '') {
+function resolveUsmBackendRequest(game, file, version = '', allowAlias = false) {
   const original = String(file ?? '')
   const normalized = original.replace(/\\/g, '/')
   const base = normalized.slice(normalized.lastIndexOf('/') + 1).toLowerCase()
   const alias = USM_BACKEND_ALIASES[game]?.[base]
-  if (!alias)
+  if (!alias || !allowAlias)
     return { file: original, version, aliased: false }
 
   const marker = '/StandaloneWindows64/'
@@ -139,16 +141,18 @@ function resolveUsmBackendRequest(game, file, version = '') {
  * 从请求的 file 里剥出「相对视频根」的路径，用于同根内精确命中。
  * 例: ZenlessZoneZero_Data/StreamingAssets/Video/HD/Yorozuya/Skyscraper/X.usm + 视频根
  *     ZenlessZoneZero_Data/StreamingAssets/Video/HD  →  Yorozuya/Skyscraper/X.usm
- * 识别不出已知视频根时返回 null（此时完全退回旧的按文件名查找行为）。
+ * 识别不出已知视频根时返回 null，由调用方把多段路径作为相对路径精确查找。
  */
 function relWithinVideoRoots(file, dirs) {
   const norm = String(file).replace(/\\/g, '/').replace(/^\/+/, '')
+  const normalizedLower = norm.toLowerCase()
   for (const sub of dirs) {
     const s = String(sub).replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
     if (!s) continue
-    if (norm === s) return ''
-    if (norm.startsWith(`${s}/`)) return norm.slice(s.length + 1)
-    const idx = norm.indexOf(`/${s}/`)
+    const lower = s.toLowerCase()
+    if (normalizedLower === lower) return ''
+    if (normalizedLower.startsWith(`${lower}/`)) return norm.slice(s.length + 1)
+    const idx = normalizedLower.indexOf(`/${lower}/`)
     if (idx !== -1) return norm.slice(idx + s.length + 2)
   }
   return null
@@ -240,14 +244,14 @@ async function mapPool(items, limit, fn) {
  *
  * 返回 { path, root, kind, how } 或 null。
  */
-async function locateLocalUsm(game, file, customRoot = null) {
+async function locateLocalUsm(game, file, customRoot = null, identity = {}) {
   const root = customRoot || GAME_DIRS[game]
   const dirs = GAME_VIDEO_DIRS[game]
   if (!root || !dirs || !isSafeRelPath(file)) return null
   const norm = file.replace(/\\/g, '/')
   const base = path.basename(norm)
   if (!base.toLowerCase().endsWith('.usm')) return null
-  const rel = relWithinVideoRoots(norm, dirs)
+  const rel = relWithinVideoRoots(norm, dirs) ?? (norm.includes('/') ? norm : null)
   if (rel !== null && !isSafeRelPath(rel)) return null
   const gameRoot = await fs.promises.realpath(root).catch(() => null)
   if (!gameRoot) return null
@@ -257,24 +261,28 @@ async function locateLocalUsm(game, file, customRoot = null) {
     if (dir && isWithin(gameRoot, dir)) roots.push({ dir, sub })
   }
   const hit = (p, sub, how) => ({ path: p, root: sub, kind: localRootKind(sub), how })
-  for (const { dir, sub } of roots) {
-    if (!rel) continue
-    const exact = await existingFileWithin(dir, path.join(dir, rel))
-    if (exact) return hit(exact, sub, '')
+  const verifiedFile = async (dir, candidate) => {
+    const verified = await existingFileWithin(dir, candidate)
+    if (!verified || !await matchesLocalIdentity(verified, identity)) return null
+    return verified
   }
   for (const { dir, sub } of roots) {
-    const exact = await existingFileWithin(dir, path.join(dir, base))
+    if (!rel) continue
+    const exact = await verifiedFile(dir, path.join(dir, rel))
+    if (exact) return hit(exact, sub, '')
+  }
+  // 路径请求无法命中时不允许退回另一个目录的同名文件。
+  if (rel !== null) return null
+  for (const { dir, sub } of roots) {
+    const exact = await verifiedFile(dir, path.join(dir, base))
     if (exact) return hit(exact, sub, '')
   }
   for (const { dir, sub } of roots) {
     const { byName, byLower } = await localDirIndex(dir)
     const hits = byName.get(base) ?? byLower.get(base.toLowerCase()) ?? []
-    const relLow = rel?.toLowerCase()
-    const ordered = relLow ? [...hits].sort((a, b) => Number(b.replace(/\\/g, '/').toLowerCase().endsWith(`/${relLow}`)) - Number(a.replace(/\\/g, '/').toLowerCase().endsWith(`/${relLow}`))) : hits
-    for (const candidate of ordered) {
-      const verified = await existingFileWithin(dir, candidate)
-      if (verified) return hit(verified, sub, '(递归)')
-    }
+    const verified = (await mapPool(hits, 4, candidate => verifiedFile(dir, candidate))).filter(Boolean)
+    if (verified.length === 1) return hit(verified[0], sub, '(递归)')
+    if (verified.length > 1) return null
   }
   return null
 }
@@ -291,7 +299,23 @@ const localUsmCache = new Map() // key -> Uint8Array
 const localUsmReads = new Map()
 
 function localUsmCacheKey(p, stat) {
-  return `${p}|${stat.mtimeMs}|${stat.size}`
+  return `${p}|${stat.mtimeMs}|${stat.ctimeMs}|${stat.size}|${stat.ino}`
+}
+
+const localIdentityCache = new Map()
+async function matchesLocalIdentity(file, { size, md5, signal, requireIdentity = false } = {}) {
+  if (requireIdentity && !md5) return false
+  if (!md5 && size == null) return true
+  signal?.throwIfAborted()
+  const stat = await fs.promises.stat(file)
+  if (size != null && stat.size !== size) return false
+  if (!md5) return true
+  const key = `${localUsmCacheKey(file, stat)}|${md5}`
+  if (localIdentityCache.has(key)) return localIdentityCache.get(key)
+  const matches = await fileMatches(file, size, md5, signal)
+  localIdentityCache.set(key, matches)
+  while (localIdentityCache.size > 256) localIdentityCache.delete(localIdentityCache.keys().next().value)
+  return matches
 }
 
 function localUsmCacheGet(key) {
@@ -319,8 +343,8 @@ function localUsmCachePut(key, bytes) {
   }
 }
 
-async function fetchLocalUsm(game, file, log = () => {}, customRoot = null) {
-  const found = await locateLocalUsm(game, file, customRoot)
+async function fetchLocalUsm(game, file, log = () => {}, customRoot = null, identity = {}) {
+  const found = await locateLocalUsm(game, file, customRoot, identity)
   if (!found)
     return null
   let stat
@@ -367,8 +391,8 @@ async function fetchLocalUsm(game, file, log = () => {}, customRoot = null) {
  * detectUsmBytes 会返回 null, 调用方需回退到 fetchLocalUsm 完整读取,
  * 因此这里不做任何判定逻辑, 只是少读。
  */
-async function fetchLocalUsmHead(game, file, log = () => {}, customRoot = null, maxBytes = 8 << 20) {
-  const found = await locateLocalUsm(game, file, customRoot)
+async function fetchLocalUsmHead(game, file, log = () => {}, customRoot = null, identity = {}, maxBytes = 8 << 20) {
+  const found = await locateLocalUsm(game, file, customRoot, identity)
   if (!found)
     return null
   let stat
@@ -436,6 +460,170 @@ function safeDecode(seg) {
 function sendBadRequest(res) {
   res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' })
   res.end('Bad Request')
+}
+
+const MEDIA_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36'
+
+function verifyMediaBytes(bytes, identity) {
+  if (identity.size != null && bytes.length !== identity.size) throw new Error('USM 文件大小与所选版本不匹配')
+  if (identity.md5 && createHash('md5').update(bytes).digest('hex') !== identity.md5) throw new Error('USM 文件 MD5 与所选版本不匹配')
+  return bytes
+}
+
+async function mediaIdentity(url, game, request, signal) {
+  const contentVersion = request.aliased ? request.version : url.searchParams.get('content_version') || request.version || ''
+  if (contentVersion && !isSafeVersion(contentVersion)) throw new Error('资源版本无效')
+  const rawMd5 = request.aliased ? '' : url.searchParams.get('expected_md5') ?? ''
+  const rawSize = request.aliased ? null : url.searchParams.get('expected_size')
+  if (rawMd5 && !/^[a-f\d]{32}$/i.test(rawMd5)) throw new Error('资源 MD5 无效')
+  let size = rawSize == null || rawSize === '' ? undefined : Number(rawSize)
+  if (size != null && (!Number.isSafeInteger(size) || size < 0)) throw new Error('资源大小无效')
+  let md5 = rawMd5.toLowerCase()
+  if (contentVersion && !md5) {
+    const history = await readJsonCached(path.join(DATA_ROOT, 'usm', `${game}_history.json`))
+    const item = history?.[request.file.replace(/\\/g, '/')]
+    const compare = (a, b) => a.localeCompare(b, undefined, { numeric: true })
+    const entry = item?.versions?.filter(v => compare(v.version, contentVersion) <= 0).sort((a, b) => compare(a.version, b.version)).at(-1)
+    if (entry?.state === 'AVAILABLE') {
+      md5 = entry.md5?.toLowerCase() ?? ''
+      size ??= entry.size ?? undefined
+    }
+  }
+  return { version: contentVersion, md5, size, signal, requireIdentity: !!contentVersion }
+}
+
+async function readRemoteMedia(target, identity, signal) {
+  const key = identity.md5 ? `remote|${target}|${identity.md5}|${identity.size}` : null
+  const cached = key ? localUsmCacheGet(key) : null
+  if (cached) return cached
+  const upstream = await fetchCdn(target, { headers: { 'User-Agent': MEDIA_UA }, signal: AbortSignal.any([signal, AbortSignal.timeout(300_000)]) })
+  if (!upstream.ok) { await upstream.body?.cancel(); throw new Error(`直链下载失败 HTTP ${upstream.status}`) }
+  const bytes = verifyMediaBytes(new Uint8Array(await upstream.arrayBuffer()), identity)
+  if (key) localUsmCachePut(key, bytes)
+  return bytes
+}
+
+async function proxyRemoteMedia(target, identity, signal, res) {
+  const cached = identity.md5 ? localUsmCacheGet(`remote|${target}|${identity.md5}|${identity.size}`) : null
+  if (cached) {
+    res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': cached.length, 'Cache-Control': 'no-cache' })
+    res.end(cached)
+    return
+  }
+  const upstream = await fetchCdn(target, { headers: { 'User-Agent': MEDIA_UA }, signal: AbortSignal.any([signal, AbortSignal.timeout(300_000)]) })
+  if (!upstream.ok || !upstream.body) { await upstream.body?.cancel(); throw new Error(`直链下载失败 HTTP ${upstream.status}`) }
+  if (!identity.md5 && identity.size == null) {
+    const length = upstream.headers.get('content-length')
+    res.writeHead(200, { 'Content-Type': 'application/octet-stream', ...(length && !upstream.headers.get('content-encoding') ? { 'Content-Length': length } : {}), 'Cache-Control': 'no-cache' })
+    await pipeline(Readable.fromWeb(upstream.body), res, { signal })
+    return
+  }
+  // 精确历史下载先流式落盘校验，避免向浏览器发送错误版本或占用整份 USM 内存。
+  const temp = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'hoyo-usm-proxy-'))
+  const file = path.join(temp, 'resource.usm')
+  try {
+    await saveResponse(upstream, file, identity.size, identity.md5, signal)
+    signal.throwIfAborted()
+    const stat = await fs.promises.stat(file)
+    res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': stat.size, 'Cache-Control': 'no-cache' })
+    await pipeline(fs.createReadStream(file), res, { signal })
+  }
+  finally { await fs.promises.rm(temp, { recursive: true, force: true }) }
+}
+
+async function handleMediaRequest(kind, url, res, signal, log) {
+  try {
+    const game = knownGameId(url.searchParams.get('game'))
+    const allowAlias = url.searchParams.get('alias') === '1' && !url.searchParams.has('expected_md5') && !url.searchParams.has('content_version')
+    const request = resolveUsmBackendRequest(game, url.searchParams.get('file') ?? '', url.searchParams.get('version') ?? '', allowAlias)
+    const { file, version } = request
+    const identity = await mediaIdentity(url, game, request, signal)
+    const gameDir = await sanitizeGameDir(game, url.searchParams.get('game_dir'))
+    const options = { game, file, dataDir: DATA_ROOT, version: identity.version, signal, log }
+    let target = request.aliased ? '' : safeDirectUrl(url.searchParams.get('url') ?? '')
+    if (!target && version) {
+      const versions = await readJsonCached(path.join(DATA_ROOT, `${game}_versions.json`))
+      const base = versions?.[version]?.decompressed_path
+      if (base) target = safeDirectUrl(`${base.replace(/\/+$/, '')}/${file}`)
+    }
+    const rawCh = url.searchParams.get('ch')
+    const parsedCh = rawCh == null || rawCh === '' ? null : Number(rawCh)
+    const chIndex = Number.isInteger(parsedCh) && parsedCh >= 0 ? parsedCh : null
+    const audioCodec = url.searchParams.get('acodec') === 'aac' ? 'aac' : 'flac'
+    const includeAudio = url.searchParams.get('audio') !== '0'
+    const chunkBytes = async () => {
+      if (!version) throw new Error('未找到所选版本的本地文件或 CDN 资源')
+      const bytes = await assembleUsmFromChunks(game, file, { version, dataDir: DATA_ROOT, log, signal })
+      return verifyMediaBytes(bytes, identity)
+    }
+    let lastError
+    async function trySource(label, action) {
+      try { signal.throwIfAborted(); return await action() }
+      catch (err) { signal.throwIfAborted(); if (res.headersSent) throw err; lastError = err; log(`[usm] ${label}失败: ${err.message}`); return null }
+    }
+
+    if (kind === 'proxy') {
+      const found = await locateLocalUsm(game, file, gameDir, identity)
+      if (found) {
+        const stat = await fs.promises.stat(found.path)
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': stat.size, 'Cache-Control': 'no-cache' })
+        await pipeline(fs.createReadStream(found.path), res, { signal })
+        return
+      }
+      if (target) {
+        const sent = await trySource('直链', async () => { await proxyRemoteMedia(target, identity, signal, res); return true })
+        if (sent) return
+      }
+      const bytes = await chunkBytes()
+      res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': bytes.length, 'Cache-Control': 'no-cache' })
+      res.end(bytes)
+      return
+    }
+
+    if (kind === 'detect') {
+      let format = await trySource('本地格式探测', async () => {
+        const head = await fetchLocalUsmHead(game, file, log, gameDir, identity)
+        if (!head) return null
+        const detected = await detectUsmBytes(head, options)
+        if (detected) return detected
+        const local = await fetchLocalUsm(game, file, log, gameDir, identity)
+        return local ? detectUsmBytes(verifyMediaBytes(local, identity), options) : null
+      })
+      if (!format && target) format = await trySource('直链探测', async () => identity.md5 || identity.size != null
+        ? detectUsmBytes(await readRemoteMedia(target, identity, signal), options)
+        : detectUsmFormat(target, options))
+      if (!format && version) format = await trySource('Chunk 探测', async () => detectUsmBytes(await chunkBytes(), options))
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
+      res.end(JSON.stringify({ format: format ?? null }))
+      return
+    }
+
+    const convert = bytes => kind === 'mp4' ? usmBytesToMp4(bytes, options)
+      : kind === 'mkv' ? usmBytesToMkv(bytes, { ...options, chIndex, audioCodec })
+        : usmBytesToWebm(bytes, { ...options, chIndex, includeAudio })
+    let result = await trySource('本地文件', async () => {
+      const local = await fetchLocalUsm(game, file, log, gameDir, identity)
+      return local ? convert(verifyMediaBytes(local, identity)) : null
+    })
+    if (!result && target) result = await trySource('直链转换', async () => convert(await readRemoteMedia(target, identity, signal)))
+    if (!result && version) result = await trySource('Chunk 转换', async () => convert(await chunkBytes()))
+    if (!result) throw lastError ?? new Error('未找到所选版本的有效视频资源')
+    signal.throwIfAborted()
+    const parts = Array.isArray(result) ? result : [result]
+    const contentType = { mp4: 'video/mp4', mkv: 'video/x-matroska', webm: 'video/webm' }[kind]
+    res.writeHead(200, { 'Content-Type': contentType, 'Content-Length': parts.reduce((sum, part) => sum + part.length, 0), 'Cache-Control': 'no-cache' })
+    for (const part of parts) {
+      signal.throwIfAborted()
+      if (!res.write(part)) await once(res, 'drain', { signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]) })
+    }
+    res.end()
+  }
+  catch (err) {
+    if (res.destroyed || signal.aborted) return
+    if (res.headersSent) { res.destroy(); return }
+    res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' })
+    res.end(`USM 获取或转换失败: ${err.message}`)
+  }
 }
 
 async function handleRequest(req, res) {
@@ -531,281 +719,10 @@ async function handleRequest(req, res) {
     return
   }
 
-  // ---- API: USM 格式探测 (直链失败自动回退 chunk 组装; 避开浏览器外网/大响应限制) ----
-  if (url.pathname === '/api/usm-detect' && req.method === 'GET') {
-    const game = knownGameId(url.searchParams.get('game'))
-    const request = resolveUsmBackendRequest(game, url.searchParams.get('file') ?? '', url.searchParams.get('version') ?? '')
-    const file = request.file
-    const version = request.version
-    // 直链只接受官方 CDN 域 (SSRF 防护); 非法值置空, 后续走 chunk 组装回退
-    const target = request.aliased ? '' : safeDirectUrl(url.searchParams.get('url') ?? '')
-    const gameDir = await sanitizeGameDir(game, url.searchParams.get('game_dir'))
-    try {
-      let format = null
-      const localUsmHead = await fetchLocalUsmHead(game, file, msg => tlog(msg), gameDir)
-      if (localUsmHead) {
-        format = await detectUsmBytes(localUsmHead, { game, file, dataDir: DATA_ROOT, log: msg => tlog(msg) })
-        if (!format) {
-          // 头部不足以判定 (第一个视频块比 maxBytes 更靠后): 回退完整读取,
-          // 行为与改动前完全一致。
-          const localUsm = await fetchLocalUsm(game, file, msg => tlog(msg), gameDir)
-          if (localUsm)
-            format = await detectUsmBytes(localUsm, { game, file, dataDir: DATA_ROOT, log: msg => tlog(msg) })
-        }
-      }
-      if (!format && target) {
-        try {
-          format = await detectUsmFormat(target, { game, file, dataDir: DATA_ROOT, log: msg => tlog(msg), signal: clientAbort.signal })
-        }
-        catch (err) {
-          console.log(`[usm-detect] 直链失败, 回退 chunk: ${err.message}`)
-        }
-      }
-      // 无版本号时不做 chunk 回退：assembleUsmFromChunks 会退到「最新版本」，
-      // 而最新版本的清单必然不含已下架文件，白付一次 chunk 索引构建的代价。
-      // 本地文件已在上面命中，这里只处理「浏览器直链挂了但知道目标版本」的情况。
-      if (!format && version && game && file) {
-        const usm = await assembleUsmFromChunks(game, file, { version, dataDir: DATA_ROOT, log: msg => tlog(msg), signal: clientAbort.signal })
-        format = await detectUsmBytes(usm, { game, file, dataDir: DATA_ROOT, log: msg => tlog(msg) })
-      }
-      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
-      res.end(JSON.stringify({ format }))
-    }
-    catch (err) {
-      if (res.destroyed) return
-      if (res.headersSent) { res.destroy(); return }
-      res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' })
-      res.end(JSON.stringify({ error: err.message }))
-    }
-    return
-  }
-
-  // ---- API: USM → MP4 输出 (浏览器 <video> 直接加载; 直链失败自动回退 chunk 组装) ----
-  if (url.pathname === '/api/usm-mp4' && req.method === 'GET') {
-    const game = knownGameId(url.searchParams.get('game'))
-    const request = resolveUsmBackendRequest(game, url.searchParams.get('file') ?? '', url.searchParams.get('version') ?? '')
-    const file = request.file
-    const version = request.version
-    const gameDir = await sanitizeGameDir(game, url.searchParams.get('game_dir'))
-    // 直链只接受官方 CDN 域 (SSRF 防护); 非法值置空, 后续走 chunk 组装回退
-    let target = request.aliased ? '' : safeDirectUrl(url.searchParams.get('url') ?? '')
-    // 支持按 游戏+文件+版本 拼直链 (兼容旧调用)
-    if (!target && version) {
-      const versions = await readJsonCached(path.join(DATA_ROOT, `${game}_versions.json`))
-      const base = versions?.[version]?.decompressed_path
-      if (base)
-        target = safeDirectUrl(`${base.replace(/\/+$/, '')}/${file}`)
-    }
-    try {
-      let mp4 = null
-      const localUsm = await fetchLocalUsm(game, file, msg => tlog(msg), gameDir)
-      if (localUsm) {
-        mp4 = await usmBytesToMp4(localUsm, { game, file, dataDir: DATA_ROOT, log: msg => tlog(msg) })
-      }
-      if (!mp4 && target) {
-        try {
-          mp4 = await usmToMp4(target, { game, file, dataDir: DATA_ROOT, log: msg => tlog(msg), signal: clientAbort.signal })
-        }
-        catch (err) {
-          console.log(`[usm-mp4] 直链失败, 回退 chunk: ${err.message}`)
-        }
-      }
-      if (!mp4) {
-        const usm = await assembleUsmFromChunks(game, file, { version, dataDir: DATA_ROOT, log: msg => tlog(msg), signal: clientAbort.signal })
-        mp4 = await usmBytesToMp4(usm, { game, file, dataDir: DATA_ROOT, log: msg => tlog(msg) })
-      }
-      res.writeHead(200, {
-        'Content-Type': 'video/mp4',
-        'Content-Length': mp4.length,
-        'Cache-Control': 'no-cache',
-              })
-      res.end(mp4, () => tlog('[api] usm-mp4 响应已发送', ((Date.now()-t0)/1000).toFixed(2)+'s'))
-    }
-    catch (err) {
-      if (res.destroyed) return
-      if (res.headersSent) { res.destroy(); return }
-      res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' })
-      res.end(`USM 转换失败: ${err.message}`)
-    }
-    return
-  }
-
-  // ---- API: USM → MKV 输出 (H.264 视频 + ADX 音频, 崩铁导出用; 直链失败自动回退 chunk 组装) ----
-  if (url.pathname === '/api/usm-mkv' && req.method === 'GET') {
-    const game = knownGameId(url.searchParams.get('game'))
-    const request = resolveUsmBackendRequest(game, url.searchParams.get('file') ?? '', url.searchParams.get('version') ?? '')
-    const file = request.file
-    const version = request.version
-    const rawCh = url.searchParams.get('ch')
-    const parsedCh = rawCh == null || rawCh === '' ? null : Number(rawCh)
-    const chIndex = Number.isInteger(parsedCh) && parsedCh >= 0 ? parsedCh : null
-    const audioCodec = url.searchParams.get('acodec') === 'aac' ? 'aac' : 'flac'
-    const gameDir = await sanitizeGameDir(game, url.searchParams.get('game_dir'))
-    // 直链只接受官方 CDN 域 (SSRF 防护); 非法值置空, 后续走 chunk 组装回退
-    let target = request.aliased ? '' : safeDirectUrl(url.searchParams.get('url') ?? '')
-    if (!target && version) {
-      const versions = await readJsonCached(path.join(DATA_ROOT, `${game}_versions.json`))
-      const base = versions?.[version]?.decompressed_path
-      if (base)
-        target = safeDirectUrl(`${base.replace(/\/+$/, '')}/${file}`)
-    }
-    try {
-      // usmBytesToMkv 返回分段数组 (EBML 头/Segment/各 Cluster), 拼接动作交给
-      // res.write 逐段发出, 省掉两份全量拷贝。
-      let mkv = null
-      const localUsm = await fetchLocalUsm(game, file, msg => tlog(msg), gameDir)
-      if (localUsm) {
-        mkv = await usmBytesToMkv(localUsm, { game, file, dataDir: DATA_ROOT, chIndex, audioCodec, log: msg => tlog(msg) })
-      }
-      if (!mkv && target) {
-        try {
-          const res0 = await fetchCdn(target, {
-            headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36' },
-            signal: AbortSignal.any([clientAbort.signal, AbortSignal.timeout(300_000)]),
-          })
-          if (res0.ok) {
-            mkv = await usmBytesToMkv(new Uint8Array(await res0.arrayBuffer()), { game, file, dataDir: DATA_ROOT, chIndex, audioCodec, log: msg => tlog(msg) })
-          }
-          else {
-            console.log(`[usm-mkv] 直链失败 HTTP ${res0.status}, 回退 chunk`)
-          }
-        }
-        catch (err) {
-          console.log(`[usm-mkv] 直链失败, 回退 chunk: ${err.message}`)
-        }
-      }
-      if (!mkv) {
-        const usm = await assembleUsmFromChunks(game, file, { version, dataDir: DATA_ROOT, log: msg => tlog(msg), signal: clientAbort.signal })
-        mkv = await usmBytesToMkv(usm, { game, file, dataDir: DATA_ROOT, chIndex, audioCodec, log: msg => tlog(msg) })
-      }
-      const total = mkv.reduce((s, p) => s + p.length, 0)
-      res.writeHead(200, {
-        'Content-Type': 'video/x-matroska',
-        'Content-Length': total,
-        'Cache-Control': 'no-cache',
-      })
-      for (const part of mkv) {
-        if (res.destroyed) return
-        if (!res.write(part)) await once(res, 'drain', { signal: AbortSignal.any([clientAbort.signal, AbortSignal.timeout(60_000)]) })
-      }
-      res.end(() => tlog('[api] usm-mkv 响应已发送', ((Date.now()-t0)/1000).toFixed(2)+'s'))
-    }
-    catch (err) {
-      if (res.destroyed) return
-      if (res.headersSent) { res.destroy(); return }
-      res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' })
-      res.end(`USM 转换失败: ${err.message}`)
-    }
-    return
-  }
-
-  if (url.pathname === '/api/usm-webm' && req.method === 'GET') {
-    const game = knownGameId(url.searchParams.get('game'))
-    const request = resolveUsmBackendRequest(game, url.searchParams.get('file') ?? '', url.searchParams.get('version') ?? '')
-    const file = request.file
-    const version = request.version
-    const rawCh = url.searchParams.get('ch')
-    const parsedCh = rawCh == null || rawCh === '' ? null : Number(rawCh)
-    const chIndex = Number.isInteger(parsedCh) && parsedCh >= 0 ? parsedCh : null
-    const includeAudio = url.searchParams.get('audio') !== '0'
-    const gameDir = await sanitizeGameDir(game, url.searchParams.get('game_dir'))
-    // 直链只接受官方 CDN 域 (SSRF 防护); 非法值置空, 后续走 chunk 组装回退
-    let target = request.aliased ? '' : safeDirectUrl(url.searchParams.get('url') ?? '')
-    if (!target && version) {
-      const versions = await readJsonCached(path.join(DATA_ROOT, `${game}_versions.json`))
-      const base = versions?.[version]?.decompressed_path
-      if (base)
-        target = safeDirectUrl(`${base.replace(/\/+$/, '')}/${file}`)
-    }
-    try {
-      let webm = null
-      const localUsm = await fetchLocalUsm(game, file, msg => tlog(msg), gameDir)
-      if (localUsm)
-        webm = await usmBytesToWebm(localUsm, { game, file, dataDir: DATA_ROOT, chIndex, includeAudio, log: msg => tlog(msg) })
-      if (!webm && target) {
-        try {
-          const res0 = await fetchCdn(target, {
-            headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36' },
-            signal: AbortSignal.any([clientAbort.signal, AbortSignal.timeout(300_000)]),
-          })
-          if (res0.ok)
-            webm = await usmBytesToWebm(new Uint8Array(await res0.arrayBuffer()), { game, file, dataDir: DATA_ROOT, chIndex, includeAudio, log: msg => tlog(msg) })
-        }
-        catch (err) {
-          console.log(`[usm-webm] 直链失败, 回退 chunk: ${err.message}`)
-        }
-      }
-      if (!webm) {
-        const usm = await assembleUsmFromChunks(game, file, { version, dataDir: DATA_ROOT, log: msg => tlog(msg), signal: clientAbort.signal })
-        webm = await usmBytesToWebm(usm, { game, file, dataDir: DATA_ROOT, chIndex, includeAudio, log: msg => tlog(msg) })
-      }
-      res.writeHead(200, {
-        'Content-Type': 'video/webm',
-        'Content-Length': webm.length,
-        'Cache-Control': 'no-cache',
-              })
-      res.end(webm, () => tlog('[api] usm-webm 响应已发送', ((Date.now() - t0) / 1000).toFixed(2) + 's'))
-    }
-    catch (err) {
-      if (res.destroyed) return
-      if (res.headersSent) { res.destroy(); return }
-      res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' })
-      res.end(`USM 转换失败: ${err.message}`)
-    }
-    return
-  }
-
-  // ---- API: USM 原始文件代理 (VP9 流式解码由浏览器 fetch 全量 USM; 直链失败自动回退 chunk 组装) ----
-  if (url.pathname === '/api/usm-proxy' && req.method === 'GET') {
-    const game = knownGameId(url.searchParams.get('game'))
-    const request = resolveUsmBackendRequest(game, url.searchParams.get('file') ?? '', url.searchParams.get('version') ?? '')
-    const file = request.file
-    const version = request.version
-    // 直链只接受官方 CDN 域 (SSRF 防护); 非法值置空, 后续走 chunk 组装回退
-    const target = request.aliased ? '' : safeDirectUrl(url.searchParams.get('url') ?? '')
-    const gameDir = await sanitizeGameDir(game, url.searchParams.get('game_dir'))
-    const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36'
-    try {
-      // 本地游戏文件优先（Persistent 副本的 nonce/audioKey 与 CDN 基线不同）
-      const found = await locateLocalUsm(game, file, gameDir)
-      if (found) {
-        const stat = await fs.promises.stat(found.path)
-        res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': stat.size, 'Cache-Control': 'no-cache' })
-        await pipeline(fs.createReadStream(found.path), res)
-        return
-      }
-      if (target) {
-        try {
-          const abort = new AbortController()
-          res.once('close', () => abort.abort())
-          const upstream = await fetchCdn(target, { headers: { 'User-Agent': UA }, signal: AbortSignal.any([abort.signal, AbortSignal.timeout(300_000)]) })
-          if (upstream.ok && upstream.body) {
-            const length = upstream.headers.get('content-length')
-            res.writeHead(200, { 'Content-Type': 'application/octet-stream', ...(length && !upstream.headers.get('content-encoding') ? { 'Content-Length': length } : {}), 'Cache-Control': 'no-cache' })
-            await pipeline(Readable.fromWeb(upstream.body), res)
-            return
-          }
-          await upstream.body?.cancel()
-        }
-        catch (err) {
-          if (res.headersSent || res.destroyed) { res.destroy(); return }
-          tlog(`[usm-proxy] 直链失败，回退 chunk: ${err.message}`)
-        }
-      }
-      const usm = await assembleUsmFromChunks(game, file, { version, dataDir: DATA_ROOT, log: msg => tlog(msg), signal: clientAbort.signal })
-      res.writeHead(200, {
-        'Content-Type': 'application/octet-stream',
-        'Content-Length': usm.length,
-        'Cache-Control': 'no-cache',
-      })
-      res.end(usm)
-    }
-    catch (err) {
-      if (res.destroyed) return
-      if (res.headersSent) { res.destroy(); return }
-      res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' })
-      res.end(`USM 获取失败: ${err.message}`)
-    }
+  // USM 探测、转换与代理使用同一资源身份，避免本地热更副本覆盖历史版本。
+  const mediaMatch = /^\/api\/usm-(detect|mp4|mkv|webm|proxy)$/.exec(url.pathname)
+  if (mediaMatch && req.method === 'GET') {
+    await handleMediaRequest(mediaMatch[1], url, res, clientAbort.signal, tlog)
     return
   }
 
@@ -962,7 +879,7 @@ async function handleRequest(req, res) {
       sendBadRequest(res)
       return
     }
-    const data = await predownloadDir(gameId, DATA_ROOT, url.searchParams.get('tag') ?? '', url.searchParams.get('dir') ?? '', url.searchParams.get('q') ?? '')
+    const data = await predownloadDir(gameId, DATA_ROOT, url.searchParams.get('tag') ?? '', url.searchParams.get('dir') ?? '', url.searchParams.get('q') ?? '', { kind: url.searchParams.get('kind') ?? '', offset: Number(url.searchParams.get('offset') ?? 0), limit: Number(url.searchParams.get('limit') ?? 300) })
     res.writeHead(data ? 200 : 404, { 'Content-Type': 'application/json; charset=utf-8' })
     res.end(JSON.stringify(data ?? { error: 'no data' }))
     return

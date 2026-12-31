@@ -56,7 +56,7 @@ POST /api/predownload-download/:game    下载预下载文件 (files[] 或 dirs[
 - 目录/全部: 服务器 chunk 直下优先, 失败回退 diff
 - 下载顺序: chunk 直下 (目标版本 chunk CDN 可用时) → diff 重建
   (新增=hpatchz 空源, 修改=需游戏目录原文件, 仅当 chunk 数据不可用时)
-- 输出: 服务器下载到 `downloads/{game}/<游戏内路径>`; 浏览器直下为保存对话框
+- 输出: 服务器下载到 `downloads/{game}/{目标版本}/{build_id}/<游戏内路径>`，不同版本或重新构建的任务独立落盘；浏览器直下为保存对话框。
 - 目标版本 chunk 索引首次生成约 5-10 秒, 之后秒回 (`chunk/{game}_{ver}.index.json`)
 
 ## 数据维护

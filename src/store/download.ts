@@ -117,6 +117,9 @@ export const useDownload = defineStore('download', () => {
     keyEntry: UsmKeyEntry
     directDownloadUrl: string | null
     bestChunkVersion: string | null
+    contentVersion?: string
+    expectedMd5?: string | null
+    expectedSize?: number | null
     gameId: string
     audioCodec: MkvAudioCodec
     chIndex?: number
@@ -362,6 +365,12 @@ export const useDownload = defineStore('download', () => {
       params.set('url', data.directDownloadUrl)
     if (data.bestChunkVersion)
       params.set('version', data.bestChunkVersion)
+    if (data.contentVersion)
+      params.set('content_version', data.contentVersion)
+    if (data.expectedMd5)
+      params.set('expected_md5', data.expectedMd5)
+    if (data.expectedSize != null)
+      params.set('expected_size', String(data.expectedSize))
 
     // 探测格式: H.264 → 服务器解密转 MP4 导出; VP9 → 下载 USM 后 wasm 解码 MKV (含音频)
     let fmt: string | null = null
@@ -379,8 +388,6 @@ export const useDownload = defineStore('download', () => {
     setTaskStatus(task.id, 'downloading')
     setTaskProgress(task.id, 0)
 
-    const reunion67Alias = gameId === 'hk4e' && filePath.replace(/\\/g, '/').split('/').pop()?.toLowerCase() === 'video_reunion_67_test.usm'
-
     if (fmt === 'mpeg1') {
       // MPEG-1: 服务器 ffmpeg 转码为 MP4; 星布谷地真实 ADX 音轨会同时封装 AAC (静音轨跳过)
       const t = tasks.value.find(x => x.id === task.id)
@@ -393,7 +400,7 @@ export const useDownload = defineStore('download', () => {
       }
       await saveResponseDownload(res, `${baseName}.mp4`, 'video/mp4', signal, pct => setTaskProgress(task.id, pct))
     }
-    else if (fmt === 'vp9' && gameId === 'hk4e' && (typeof keyEntry === 'object' || reunion67Alias)) {
+    else if (fmt === 'vp9' && gameId === 'hk4e' && typeof keyEntry === 'object') {
       const t = tasks.value.find(x => x.id === task.id)
       if (t)
         t.name = `${baseName}.mkv`
@@ -538,6 +545,9 @@ export const useDownload = defineStore('download', () => {
     keyEntry: UsmKeyEntry
     directDownloadUrl: string | null
     bestChunkVersion: string | null
+    contentVersion?: string
+    expectedMd5?: string | null
+    expectedSize?: number | null
     gameId: string
     audioCodec: MkvAudioCodec
     chIndex?: number

@@ -14065,7 +14065,7 @@
   },
   "ZenlessZoneZero_Data/StreamingAssets/Video/HD/Hollow/EventVideoChaos.usm": {
     "filename": "EventVideoChaos.usm",
-    "state": "DELETED",
+    "state": "AVAILABLE",
     "versions": [
       {
         "version": "1.0.0",
@@ -24943,7 +24943,7 @@
   },
   "ZenlessZoneZero_Data/StreamingAssets/Video/HD/AllroundGeneralTutorial/TutorialBoxReward01.usm": {
     "filename": "TutorialBoxReward01.usm",
-    "state": "DELETED",
+    "state": "AVAILABLE",
     "versions": [
       {
         "version": "1.1.0",

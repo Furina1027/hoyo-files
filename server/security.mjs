@@ -89,22 +89,31 @@ export async function existingFileWithin(root, target) {
 }
 
 /** 创建安全的输出目录，逐段验证，防止现有 junction 将下载写到根外。 */
-export async function safeOutputPath(root, relative) {
-  if (!isSafeRelPath(relative))
-    throw new Error('不安全的下载文件路径')
-  const segments = relative.split(/[\\/]/)
+export async function safeOutputDirectory(root, relative = '') {
+  if (relative && !isSafeRelPath(relative))
+    throw new Error('不安全的下载目录路径')
+  const segments = relative ? relative.split(/[\\/]/) : []
   const realRoot = await fs.realpath(root)
   let parent = realRoot
-  for (const segment of segments.slice(0, -1)) {
+  for (const segment of segments) {
     const next = path.join(parent, segment)
     try { await fs.mkdir(next) }
     catch (err) { if (err.code !== 'EEXIST') throw err }
-    if ((await fs.lstat(next)).isSymbolicLink())
-      throw new Error('下载目录不能是符号链接')
+    const stat = await fs.lstat(next)
+    if (!stat.isDirectory() || stat.isSymbolicLink())
+      throw new Error('下载目录必须是普通目录，不能是符号链接')
     parent = await fs.realpath(next)
     if (!isWithin(realRoot, parent))
       throw new Error('下载目录超出允许范围')
   }
+  return parent
+}
+
+export async function safeOutputPath(root, relative) {
+  if (!isSafeRelPath(relative))
+    throw new Error('不安全的下载文件路径')
+  const segments = relative.split(/[\\/]/)
+  const parent = await safeOutputDirectory(root, segments.slice(0, -1).join('/'))
   const output = path.join(parent, segments.at(-1))
   try {
     const stat = await fs.lstat(output)

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { GameFileRecord, VersionEntry } from '@/types'
 import type { UsmKeyEntry } from '@/utils/usm_demux'
+import type { UsmKeyMap, UsmVersionKeyMap } from '@/utils/usmKey'
 import { fetchChunkInfo, useGameVersions } from '@/api/files'
 import { useUsmHistory } from '@/api/usm'
 import { API_BASE, GameList } from '@/constants/core'
@@ -8,6 +9,7 @@ import { useDownload } from '@/store/download'
 import { useSettings } from '@/store/settings'
 import { formatBytes, highlightText } from '@/utils/file'
 import { compareSemver, sortVersions } from '@/utils/semver'
+import { selectUsmKey } from '@/utils/usmKey'
 
 const route = useRoute()
 const gameId = computed(() => route.params.gameId as string)
@@ -17,61 +19,41 @@ const usmDecodeEnabled = computed(() => {
   return game?.features?.includes('usm-decode') ?? false
 })
 
-const usmKeyMap = ref<Record<string, UsmKeyEntry> | null>(null)
+const usmKeyMap = ref<UsmKeyMap | null>(null)
 // 按路径的 key 覆盖表: 绝区零有同名但内容不同的视频, keys.json 只能按文件名存一把
-const usmPathKeyMap = ref<Record<string, UsmKeyEntry> | null>(null)
+const usmPathKeyMap = ref<UsmKeyMap | null>(null)
+const usmVersionKeyMap = ref<UsmVersionKeyMap | null>(null)
 
 // 切游戏时旧的 in-flight 响应会后到并覆盖 usmKeyMap。拿错 key 是静默的:
 // findUsmKeyForPath 会用别的游戏的 key 去解密, 结果是满屏雪花, 没有任何报错。
 // 所以这里记下请求属于哪个游戏, 回来时校验。
-watch(gameId, async () => {
+watch(gameId, async (_, __, onCleanup) => {
+  const controller = new AbortController()
+  onCleanup(() => controller.abort())
   usmKeyMap.value = null
   usmPathKeyMap.value = null
+  usmVersionKeyMap.value = null
   if (!usmDecodeEnabled.value)
     return
   const gid = gameId.value
-  try {
-    const res = await fetch(`${API_BASE}/usm/${gid}_keys.json`)
-    if (res.ok) {
-      const json = await res.json()
-      if (gid === gameId.value)
-        usmKeyMap.value = json
+  async function load(suffix: string) {
+    try {
+      const response = await fetch(`${API_BASE}/usm/${gid}_${suffix}.json`, { signal: controller.signal })
+      return response.ok ? await response.json() : null
     }
+    catch { return null }
   }
-  catch {}
-  try {
-    const res = await fetch(`${API_BASE}/usm/${gid}_keys_by_path.json`)
-    if (res.ok) {
-      const json = await res.json()
-      const map = (json && typeof json === 'object' && json.keys) ? json.keys : json
-      if (map && typeof map === 'object' && gid === gameId.value)
-        usmPathKeyMap.value = map
-    }
-  }
-  catch {}
+  const [keys, paths, versions] = await Promise.all([load('keys'), load('keys_by_path'), load('keys_versions')])
+  if (controller.signal.aborted || gid !== gameId.value)
+    return
+  usmKeyMap.value = keys
+  usmPathKeyMap.value = paths?.keys ?? paths
+  usmVersionKeyMap.value = versions
 }, { immediate: true })
 
-const stripUsmExt = (p: string) => p.replace(/\\/g, '/').replace(/\.usm$/i, '')
-
-function findUsmKey(base: string): UsmKeyEntry | null {
-  return usmKeyMap.value?.[base] ?? null
-}
-
 /** 取 key: 先按路径命中覆盖表, 再退回按文件名 —— 同名文件必须靠路径区分 */
-function findUsmKeyForPath(filePath: string): UsmKeyEntry | null {
-  const noExt = stripUsmExt(filePath)
-  const map = usmPathKeyMap.value
-  if (map) {
-    const low = noExt.toLowerCase()
-    for (const [k, v] of Object.entries(map)) {
-      if (!v)
-        continue
-      const kk = stripUsmExt(k).toLowerCase()
-      if (low === kk || low.endsWith(`/${kk}`))
-        return v as UsmKeyEntry
-    }
-  }
-  return findUsmKey(noExt.split('/').pop() ?? '')
+function findUsmKeyForPath(filePath: string, version?: string): UsmKeyEntry | null {
+  return selectUsmKey({ keys: usmKeyMap.value, pathKeys: usmPathKeyMap.value, versionKeys: usmVersionKeyMap.value }, filePath, version)
 }
 
 interface ProcessedFile {
@@ -438,6 +420,8 @@ function hasCdnResource(file: ProcessedFile): boolean {
 const localUsmPaths = ref<Set<string>>(new Set())
 /** 本地命中的来源信息（仅用于展示） */
 const localUsmInfo = ref<Record<string, { path: string, source: string, size: number | null }>>({})
+let localProbe: AbortController | null = null
+onScopeDispose(() => localProbe?.abort())
 
 function getLocalGameDir(game: string): string | null {
   try {
@@ -455,6 +439,11 @@ function getLocalGameDir(game: string): string | null {
  * 纯静态部署没有该接口，请求失败即静默保持原判定。
  */
 async function refreshLocalUsm() {
+  localProbe?.abort()
+  const controller = new AbortController()
+  localProbe = controller
+  localUsmPaths.value = new Set()
+  localUsmInfo.value = {}
   const files = allFiles.value
   if (!usmDecodeEnabled.value || !files.length)
     return
@@ -474,13 +463,14 @@ async function refreshLocalUsm() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ game: gid, game_dir: getLocalGameDir(gid), files: pending }),
+      signal: controller.signal,
     })
     if (!res.ok)
       return
     const data = await res.json() as {
       found?: Record<string, { path: string, source: string, size: number | null }>
     }
-    if (gid !== gameId.value)
+    if (controller.signal.aborted || gid !== gameId.value)
       return
     const found = data.found ?? {}
     localUsmPaths.value = new Set(Object.keys(found))
@@ -489,7 +479,7 @@ async function refreshLocalUsm() {
   catch { /* 静态部署 / 服务器不可达: 保持「CDN 不可用即不可播放」 */ }
 }
 
-watch([allFiles, () => versionsQuery.data.value, gameId], () => {
+watch([allFiles, () => versionsQuery.data.value, gameId, usmKeyMap, usmPathKeyMap, usmVersionKeyMap], () => {
   refreshLocalUsm()
 })
 
@@ -530,8 +520,9 @@ interface PlayerState {
   filePath: string
   /** 本地游戏目录已确认存在（CDN 侧可能已下架） */
   localAvailable: boolean
-  /** 后端使用历史同源文件静默替代当前文件。 */
-  serverAlias: boolean
+  contentVersion: string
+  expectedMd5: string | null
+  expectedSize: number | null
 }
 
 const playerState = ref<PlayerState | null>(null)
@@ -570,44 +561,50 @@ async function onChunkDownload(chunkVersion: string, entryVersion: string) {
   }
 }
 
-function getEntryKey(filePath: string): UsmKeyEntry | null {
-  return findUsmKeyForPath(filePath)
+function getEntryKey(filePath: string, version: string): UsmKeyEntry | null {
+  return findUsmKeyForPath(filePath, version)
 }
 
-function isReunion67TestFile(filePath: string): boolean {
-  const fileName = filePath.replace(/\\/g, '/').split('/').pop()?.toLowerCase()
-  return fileName === 'video_reunion_67_test.usm'
+interface MediaEntry extends VersionEntry {
+  directDownloadUrl: string | null
+  bestChunkVersion: string | null
+}
+
+function localMatchesEntry(file: ProcessedFile, entry: VersionEntry) {
+  const info = localSourceOf(file)
+  return !!info && (entry.size == null || info.size === entry.size)
 }
 
 function onPlay(
-  directDownloadUrl: string | null,
-  bestChunkVersion: string | null,
+  entry: MediaEntry,
 ) {
   if (!selectedFile.value)
     return
   // key 全零=明文, 非零=加密; 播放按钮只对有 key 的文件显示
-  const keyEntry = getEntryKey(selectedFile.value.path) ?? ''
+  const keyEntry = getEntryKey(selectedFile.value.path, entry.version)
+  if (!keyEntry)
+    return
   playerState.value = {
     filename: selectedFile.value.filename,
     keyEntry,
-    directDownloadUrl,
-    bestChunkVersion,
+    directDownloadUrl: entry.directDownloadUrl,
+    bestChunkVersion: entry.bestChunkVersion,
     gameId: gameId.value,
     filePath: selectedFile.value.path,
     // CDN 已下架但本地游戏目录里有: 播放器据此继续尝试服务器端的本地回退
-    localAvailable: localUsmPaths.value.has(selectedFile.value.path),
-    // 前端继续显示 67_test；后端静默使用历史 67，界面不提示替换。
-    serverAlias: gameId.value === 'hk4e' && isReunion67TestFile(selectedFile.value.path),
+    localAvailable: localMatchesEntry(selectedFile.value, entry),
+    contentVersion: entry.version,
+    expectedMd5: entry.md5,
+    expectedSize: entry.size,
   }
 }
 
 function onExportMkv(
-  directDownloadUrl: string | null,
-  bestChunkVersion: string | null,
+  entry: MediaEntry,
 ) {
   if (!selectedFile.value)
     return
-  const keyEntry = getEntryKey(selectedFile.value.filename)
+  const keyEntry = getEntryKey(selectedFile.value.path, entry.version)
   if (!keyEntry)
     return
   const prefLang = settings.mkvExportLang
@@ -618,8 +615,11 @@ function onExportMkv(
     filename: selectedFile.value.filename,
     filePath: selectedFile.value.path,
     keyEntry,
-    directDownloadUrl,
-    bestChunkVersion,
+    directDownloadUrl: entry.directDownloadUrl,
+    bestChunkVersion: entry.bestChunkVersion,
+    contentVersion: entry.version,
+    expectedMd5: entry.md5,
+    expectedSize: entry.size,
     gameId: gameId.value,
     audioCodec: settings.mkvAudioCodec,
     chIndex,
@@ -910,7 +910,7 @@ function onExportMkv(
                     </div>
                     <div class="mt-2 flex flex-wrap gap-1.5">
                       <span
-                        v-if="!entry.directDownloadUrl && !entry.bestChunkVersion && !localSourceOf(selectedFile!)"
+                        v-if="!entry.directDownloadUrl && !entry.bestChunkVersion && !localMatchesEntry(selectedFile!, entry)"
                         class="text-xs text-gray-400 dark:text-gray-500"
                       >
                         无可用资源
@@ -920,7 +920,7 @@ function onExportMkv(
                           v-if="!entry.directDownloadUrl && !entry.bestChunkVersion"
                           class="text-xs text-gray-500 dark:text-gray-400"
                         >
-                          官方 CDN 已下架，改用本地游戏文件（{{ localSourceOf(selectedFile!)?.source }}）
+                          CDN 无可用直链或 Chunk，尝试本地游戏文件（播放前校验版本）
                         </span>
                         <button
                           v-if="entry.directDownloadUrl"
@@ -940,17 +940,17 @@ function onExportMkv(
                           {{ chunkLoadingVersion === entry.bestChunkVersion ? '加载中...' : '通过 Chunk 下载' }}
                         </button>
                         <button
-                          v-if="getEntryKey(selectedFile!.filename)"
+                          v-if="getEntryKey(selectedFile!.path, entry.version)"
                           class="inline-flex items-center gap-1 rounded-md bg-green-50 px-2 py-1 text-xs font-medium text-green-600 hover:bg-green-100 dark:bg-green-900/20 dark:text-green-400 dark:hover:bg-green-900/40"
-                          @click="onPlay(entry.directDownloadUrl, entry.bestChunkVersion)"
+                          @click="onPlay(entry)"
                         >
                           <LucidePlay class="h-3 w-3" />
                           在线播放
                         </button>
                         <button
-                          v-if="getEntryKey(selectedFile!.filename)"
+                          v-if="getEntryKey(selectedFile!.path, entry.version)"
                           class="inline-flex items-center gap-1 rounded-md bg-orange-50 px-2 py-1 text-xs font-medium text-orange-600 hover:bg-orange-100 dark:bg-orange-900/20 dark:text-orange-400 dark:hover:bg-orange-900/40"
-                          @click="onExportMkv(entry.directDownloadUrl, entry.bestChunkVersion)"
+                          @click="onExportMkv(entry)"
                         >
                           <LucideDownload class="h-3 w-3" />
                           导出 MKV
@@ -974,7 +974,9 @@ function onExportMkv(
     :direct-download-url="playerState.directDownloadUrl"
     :best-chunk-version="playerState.bestChunkVersion"
     :local-available="playerState.localAvailable"
-    :server-alias="playerState.serverAlias"
+    :content-version="playerState.contentVersion"
+    :expected-md5="playerState.expectedMd5"
+    :expected-size="playerState.expectedSize"
     :game-id="playerState.gameId"
     :file-path="playerState.filePath"
     @close="playerState = null"

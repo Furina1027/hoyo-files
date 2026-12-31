@@ -2,6 +2,8 @@ import type { ChunkManifest, GameFileRecord, VersionData } from '@/types'
 import { useQuery } from '@tanstack/vue-query'
 import { API_BASE } from '@/constants/core'
 
+export { invalidateGameData, useGameDataRevision } from './gameData'
+
 export interface ChunkInfoResponse {
   build_id: string
   tag: string
@@ -11,8 +13,8 @@ export interface ChunkInfoResponse {
 export function useGameVersions(gameId: ComputedRef<string>) {
   return useQuery({
     queryKey: computed(() => ['game-versions', gameId.value]),
-    queryFn: async () => {
-      const res = await fetch(`${API_BASE}/${gameId.value}_versions.json`)
+    queryFn: async ({ queryKey, signal }) => {
+      const res = await fetch(`${API_BASE}/${queryKey[1]}_versions.json`, { signal })
       if (!res.ok)
         throw new Error(`Failed to fetch versions: ${res.status}`)
       return res.json() as Promise<Record<string, VersionData>>
@@ -24,7 +26,7 @@ export function useGameVersions(gameId: ComputedRef<string>) {
 export function useChunkInfo(gameId: ComputedRef<string>, version: ComputedRef<string | null>) {
   return useQuery({
     queryKey: computed(() => ['chunk-info', gameId.value, version.value]),
-    queryFn: () => fetchChunkInfo(gameId.value, version.value!),
+    queryFn: ({ queryKey, signal }) => fetchChunkInfo(queryKey[1]!, queryKey[2]!, signal),
     enabled: computed(() => !!version.value),
     staleTime: 5 * 60 * 1000,
   })

@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import type { MkvAudioCodec, MkvExportLang, UsmAudioLang } from '@/store/settings'
 import type { CacheStats, CacheUnavailable } from '@/utils/idb'
+import { useQueryClient } from '@tanstack/vue-query'
+import { invalidateGameData } from '@/api/files'
 import { API_BASE, AUDIO_LANG_LABELS, GameList, ThemeOptions } from '@/constants/core'
 import { useSettings } from '@/store/settings'
 import { formatBytes } from '@/utils/file'
 import { clearCache, getCacheStats } from '@/utils/idb'
 
 const settings = useSettings()
+const queryClient = useQueryClient()
 
 interface GameDataStatus {
   name: string
@@ -104,6 +107,8 @@ async function handleRefresh(gameId: string) {
     const res = await fetch(`${API_BASE}/api/refresh/${gameId}`, { method: 'POST' })
     const data = await res.json()
     refreshResults.value = { ...refreshResults.value, [gameId]: data }
+    if (res.ok)
+      await invalidateGameData(queryClient, gameId)
   }
   catch (err) {
     refreshResults.value = { ...refreshResults.value, [gameId]: { error: (err as Error).message } }

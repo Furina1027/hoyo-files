@@ -123,7 +123,7 @@ test('predownload repairs same-size bad files, rejects invalid tags and keeps ta
   await json(path.join(data, 'chunk', `${game}_${version}.json`), snapshot)
   await json(path.join(data, 'chunk', `${game}_${version}.index.json`), { schema: 2, fingerprint, files: { [file]: { size: 4, md5: digest(good), url_prefix: 'https://autopatchcn.juequling.com/chunk', chunks: [chunk] } } })
   await json(path.join(data, 'predownload', `${game}.json`), { tags: [tag], build_id: 'x', predownload_version: version, diffs: { [tag]: { entries: { added: [{ file, size: 4, md5: digest(good) }] } } } })
-  const resultFile = path.join(dir, 'downloads', game, file)
+  const resultFile = path.join(dir, 'downloads', game, version, 'x', file)
   await write(resultFile, 'bad!')
   let abortDuringFetch = null
   stubFetch(t, async () => {

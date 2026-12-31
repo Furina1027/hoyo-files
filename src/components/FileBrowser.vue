@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { FileBrowserAudioOption, FileBrowserSource, GameFileRecord } from '@/types'
+import VirtualRows from '@/components/VirtualRows.vue'
 import { formatBytes, highlightText } from '@/utils/file'
 
 type ChangeType = 'added' | 'changed' | 'deleted' | 'unchanged'
@@ -9,11 +10,6 @@ interface BrowserFileItem {
   sourceA: GameFileRecord | null
   sourceB: GameFileRecord | null
   changeType: ChangeType
-}
-
-interface NormalFolderStats {
-  directObjectCount: number
-  totalSize: number
 }
 
 interface DiffFolderStats {
@@ -71,6 +67,10 @@ watch(searchQuery, (val) => {
   searchDebounceTimer = setTimeout(() => {
     debouncedQuery.value = val
   }, 150)
+})
+onScopeDispose(() => {
+  if (searchDebounceTimer)
+    clearTimeout(searchDebounceTimer)
 })
 
 // 只在"数据集真的换了"时重置浏览状态。
@@ -131,11 +131,13 @@ const browserFiles = computed<BrowserFileItem[]>(() => {
   return result.sort((a, b) => a.remoteName.localeCompare(b.remoteName))
 })
 
+const browserFileMap = computed(() => new Map(browserFiles.value.map(file => [file.remoteName, file])))
+
 // 选中项按路径派生, 不缓存对象: files 重新加载后详情面板始终对应列表里的最新记录,
 // 选中的文件消失(如关掉语音包)时自动失效。
 const selectedFile = computed(() => {
   const path = selectedFilePath.value
-  return path ? browserFiles.value.find(file => file.remoteName === path) ?? null : null
+  return path ? browserFileMap.value.get(path) ?? null : null
 })
 
 watch(browserFiles, (files) => {
@@ -266,114 +268,67 @@ function getFolderColor(stats: DiffFolderStats) {
   return 'text-blue-600 dark:text-blue-400'
 }
 
-function getFolderDiffStats(folderPath: string): DiffFolderStats {
-  const prefix = `${folderPath}/`
-  let added = 0
-  let changed = 0
-  let deleted = 0
-  let sizeDelta = 0
-
-  for (const file of browserFiles.value) {
-    if (!file.remoteName.startsWith(prefix))
-      continue
-    if (file.changeType === 'added') {
-      added++
-      sizeDelta += file.sourceB?.fileSize ?? 0
-    }
-    else if (file.changeType === 'changed') {
-      changed++
-      sizeDelta += (file.sourceB?.fileSize ?? 0) - (file.sourceA?.fileSize ?? 0)
-    }
-    else if (file.changeType === 'deleted') {
-      deleted++
-      sizeDelta -= file.sourceA?.fileSize ?? 0
-    }
-  }
-
-  return { added, changed, deleted, sizeDelta }
+interface DirectoryNode {
+  folders: Set<string>
+  files: BrowserFileItem[]
+  totalSize: number
+  diffStats: DiffFolderStats
 }
 
-const currentDirItems = computed(() => {
-  const prefix = currentPath.value.length ? `${currentPath.value.join('/')}/` : ''
-
-  if (!isDiffMode.value) {
-    const folderStats = new Map<string, NormalFolderStats>()
-    const seenSubfolders = new Map<string, Set<string>>()
-    const files: BrowserFileItem[] = []
-
-    for (const file of browserFiles.value) {
-      if (!file.remoteName.startsWith(prefix))
-        continue
-
-      const rest = file.remoteName.slice(prefix.length)
-      const slashIdx = rest.indexOf('/')
-      if (slashIdx === -1) {
-        files.push(file)
-        continue
-      }
-
-      const folderName = rest.slice(0, slashIdx)
-      const stats = folderStats.get(folderName) ?? { directObjectCount: 0, totalSize: 0 }
-      const afterFolder = rest.slice(slashIdx + 1)
-      if (!afterFolder.includes('/')) {
-        stats.directObjectCount++
-      }
-      else {
-        const subfolderName = afterFolder.slice(0, afterFolder.indexOf('/'))
-        const seen = seenSubfolders.get(folderName) ?? new Set<string>()
-        if (!seen.has(subfolderName)) {
-          seen.add(subfolderName)
-          stats.directObjectCount++
-          seenSubfolders.set(folderName, seen)
-        }
-      }
-      stats.totalSize += file.sourceA?.fileSize ?? 0
-      folderStats.set(folderName, stats)
+// 每条文件只更新它的祖先目录，不再对每个文件夹反复扫描完整列表。
+const directoryIndex = computed(() => {
+  const nodes = new Map<string, DirectoryNode>()
+  function nodeFor(path: string) {
+    let node = nodes.get(path)
+    if (!node) {
+      node = { folders: new Set(), files: [], totalSize: 0, diffStats: { added: 0, changed: 0, deleted: 0, sizeDelta: 0 } }
+      nodes.set(path, node)
     }
-
-    return {
-      folders: [...folderStats.keys()].sort((a, b) => a.localeCompare(b)).map(name => ({
-        name,
-        normalStats: folderStats.get(name)!,
-        diffStats: null,
-      })),
-      files: files.sort((a, b) => a.remoteName.localeCompare(b.remoteName)),
-    }
+    return node
   }
-
-  const allFolders = new Set<string>()
-  const matchedFolders = new Set<string>()
-  const files: BrowserFileItem[] = []
-
   for (const file of browserFiles.value) {
-    if (!file.remoteName.startsWith(prefix))
-      continue
-
-    const rest = file.remoteName.slice(prefix.length)
-    const slashIdx = rest.indexOf('/')
-    if (slashIdx === -1) {
-      if (!changeTypeFilter.value || file.changeType === changeTypeFilter.value)
-        files.push(file)
-      continue
+    const segments = file.remoteName.split('/')
+    let directory = ''
+    for (const segment of segments.slice(0, -1)) {
+      const parent = nodeFor(directory)
+      parent.folders.add(segment)
+      directory = directory ? `${directory}/${segment}` : segment
+      const node = nodeFor(directory)
+      node.totalSize += file.sourceA?.fileSize ?? 0
+      const stats = node.diffStats
+      if (file.changeType === 'added')
+        stats.added++
+      else if (file.changeType === 'changed')
+        stats.changed++
+      else if (file.changeType === 'deleted')
+        stats.deleted++
+      if (file.changeType !== 'unchanged')
+        stats.sizeDelta += (file.sourceB?.fileSize ?? 0) - (file.sourceA?.fileSize ?? 0)
     }
-
-    const folderName = rest.slice(0, slashIdx)
-    allFolders.add(folderName)
-    if (!changeTypeFilter.value || file.changeType === changeTypeFilter.value)
-      matchedFolders.add(folderName)
+    nodeFor(directory).files.push(file)
   }
-
-  const folderNames = changeTypeFilter.value ? matchedFolders : allFolders
-
-  return {
-    folders: [...folderNames].sort((a, b) => a.localeCompare(b)).map(name => ({
-      name,
-      normalStats: null,
-      diffStats: getFolderDiffStats(`${prefix}${name}`),
-    })),
-    files: files.sort((a, b) => a.remoteName.localeCompare(b.remoteName)),
-  }
+  return nodes
 })
+
+const currentDirItems = computed(() => {
+  const directory = currentPath.value.join('/')
+  const node = directoryIndex.value.get(directory)
+  const prefix = directory ? `${directory}/` : ''
+  const filter = changeTypeFilter.value
+  const folders = [...(node?.folders ?? [])].sort((a, b) => a.localeCompare(b)).flatMap((name) => {
+    const child = directoryIndex.value.get(prefix + name)!
+    if (isDiffMode.value && filter && !child.diffStats[filter])
+      return []
+    return [{ name, normalStats: isDiffMode.value ? null : { directObjectCount: child.files.length + child.folders.size, totalSize: child.totalSize }, diffStats: isDiffMode.value ? child.diffStats : null }]
+  })
+  const files = (node?.files ?? []).filter(file => !isDiffMode.value || !filter || file.changeType === filter)
+  return { folders, files }
+})
+
+const directoryRows = computed(() => [
+  ...currentDirItems.value.folders.map(folder => ({ key: `dir-${folder.name}`, folder, file: null })),
+  ...currentDirItems.value.files.map(file => ({ key: `file-${file.remoteName}`, folder: null, file })),
+])
 
 const shouldUseFlatList = computed(() => {
   return !!debouncedQuery.value.trim() || !!(isDiffMode.value && changeTypeFilter.value)
@@ -558,21 +513,21 @@ const diffFileInfoPanels = computed<FileInfoPanelItem[]>(() => {
           <div class="shrink-0 border-b border-gray-200 px-3 py-1.5 text-xs text-gray-400 dark:border-gray-700 dark:text-gray-500">
             {{ searchQuery.trim() ? '找到' : '筛选到' }} {{ flatResults.length.toLocaleString() }} 个文件
           </div>
-          <div class="min-h-0 flex-1 overflow-y-auto">
-            <div
-              v-for="file in flatResults"
-              :key="file.remoteName"
-              class="flex cursor-pointer items-center gap-2 border-b border-gray-100 px-3 py-2 text-sm hover:bg-gray-50 dark:border-gray-800 dark:hover:bg-gray-800/60"
-              :class="selectedFile?.remoteName === file.remoteName ? 'bg-blue-50 dark:bg-blue-900/20' : ''"
-              @click="selectFile(file)"
-            >
-              <LucideFile class="h-4 w-4 shrink-0 text-gray-400" />
-              <span class="min-w-0 break-all text-xs" :class="getFileColor(file.changeType)" v-html="highlightText(file.remoteName, searchQuery)" />
-              <span class="ml-auto shrink-0 text-xs text-gray-400 dark:text-gray-500">{{ getFileDisplaySize(file) }}</span>
-            </div>
-            <div v-if="flatResults.length === 0" class="py-8 text-center text-sm text-gray-400 dark:text-gray-500">
-              无匹配文件
-            </div>
+          <VirtualRows v-if="flatResults.length" :items="flatResults" :item-key="file => file.remoteName" :row-height="40">
+            <template #default="{ item: file }">
+              <div
+                class="flex h-full cursor-pointer items-center gap-2 border-b border-gray-100 px-3 py-2 text-sm hover:bg-gray-50 dark:border-gray-800 dark:hover:bg-gray-800/60"
+                :class="selectedFile?.remoteName === file.remoteName ? 'bg-blue-50 dark:bg-blue-900/20' : ''"
+                @click="selectFile(file)"
+              >
+                <LucideFile class="h-4 w-4 shrink-0 text-gray-400" />
+                <span class="min-w-0 truncate text-xs" :title="file.remoteName" :class="getFileColor(file.changeType)" v-html="highlightText(file.remoteName, searchQuery)" />
+                <span class="ml-auto shrink-0 text-xs text-gray-400 dark:text-gray-500">{{ getFileDisplaySize(file) }}</span>
+              </div>
+            </template>
+          </VirtualRows>
+          <div v-else class="py-8 text-center text-sm text-gray-400 dark:text-gray-500">
+            无匹配文件
           </div>
         </template>
 
@@ -596,68 +551,67 @@ const diffFileInfoPanels = computed<FileInfoPanelItem[]>(() => {
             </template>
           </div>
 
-          <div class="min-h-0 flex-1 overflow-y-auto">
-            <div
-              v-for="folder in currentDirItems.folders"
-              :key="`dir-${folder.name}`"
-              class="flex cursor-pointer items-center gap-2 border-b border-gray-100 px-3 py-2 hover:bg-gray-50 dark:border-gray-800 dark:hover:bg-gray-800/60"
-              @click="enterFolder(folder.name)"
-            >
-              <LucideFolder class="h-4 w-4 shrink-0 text-yellow-400" />
-              <span
-                class="text-sm"
-                :class="folder.diffStats ? `font-medium ${getFolderColor(folder.diffStats)}` : 'text-gray-700 dark:text-gray-200'"
+          <VirtualRows v-if="directoryRows.length" :items="directoryRows" :item-key="row => row.key" :row-height="40">
+            <template #default="{ item: row }">
+              <div
+                v-if="row.folder"
+                class="flex h-full cursor-pointer items-center gap-2 border-b border-gray-100 px-3 py-2 hover:bg-gray-50 dark:border-gray-800 dark:hover:bg-gray-800/60"
+                @click="enterFolder(row.folder.name)"
               >
-                {{ folder.name }}
-              </span>
-              <span v-if="folder.normalStats" class="text-xs text-gray-500 dark:text-gray-400">{{ folder.normalStats.directObjectCount }}</span>
-              <div v-if="folder.diffStats" class="ml-1 flex items-center gap-1.5 text-xs">
-                <span v-if="folder.diffStats.added > 0" class="text-green-600 dark:text-green-400">+{{ folder.diffStats.added }}</span>
-                <span v-if="folder.diffStats.changed > 0" class="text-blue-500 dark:text-blue-400">~{{ folder.diffStats.changed }}</span>
-                <span v-if="folder.diffStats.deleted > 0" class="text-red-500 dark:text-red-400">-{{ folder.diffStats.deleted }}</span>
-              </div>
-              <span
-                class="ml-auto shrink-0 text-xs"
-                :class="folder.diffStats
-                  ? folder.diffStats.sizeDelta > 0
-                    ? 'font-medium text-green-600 dark:text-green-400'
-                    : folder.diffStats.sizeDelta < 0
-                      ? 'font-medium text-red-500 dark:text-red-400'
-                      : 'text-gray-400 dark:text-gray-500'
-                  : 'text-gray-400 dark:text-gray-500'"
-              >
-                <template v-if="folder.normalStats">
-                  {{ formatBytes(folder.normalStats.totalSize) }}
-                </template>
-                <template v-else-if="folder.diffStats && folder.diffStats.sizeDelta !== 0">
-                  {{ folder.diffStats.sizeDelta > 0 ? '+' : '-' }}{{ formatBytes(Math.abs(folder.diffStats.sizeDelta)) }}
-                </template>
-                <template v-else>-</template>
-              </span>
-            </div>
-
-            <div
-              v-for="file in currentDirItems.files"
-              :key="`file-${file.remoteName}`"
-              class="flex cursor-pointer items-center gap-2 border-b border-gray-100 px-3 py-2 hover:bg-gray-50 dark:border-gray-800 dark:hover:bg-gray-800/60"
-              :class="selectedFile?.remoteName === file.remoteName ? 'bg-blue-50 dark:bg-blue-900/20' : ''"
-              @click="selectFile(file)"
-            >
-              <LucideFile class="h-4 w-4 shrink-0 text-gray-400" />
-              <div class="min-w-0 flex-1">
-                <span class="min-w-0 truncate text-sm" :class="getFileColor(file.changeType)">
-                  {{ getFilename(file.remoteName) }}
+                <LucideFolder class="h-4 w-4 shrink-0 text-yellow-400" />
+                <span
+                  class="text-sm"
+                  :class="row.folder.diffStats ? `font-medium ${getFolderColor(row.folder.diffStats)}` : 'text-gray-700 dark:text-gray-200'"
+                >
+                  {{ row.folder.name }}
+                </span>
+                <span v-if="row.folder.normalStats" class="text-xs text-gray-500 dark:text-gray-400">{{ row.folder.normalStats.directObjectCount }}</span>
+                <div v-if="row.folder.diffStats" class="ml-1 flex items-center gap-1.5 text-xs">
+                  <span v-if="row.folder.diffStats.added > 0" class="text-green-600 dark:text-green-400">+{{ row.folder.diffStats.added }}</span>
+                  <span v-if="row.folder.diffStats.changed > 0" class="text-blue-500 dark:text-blue-400">~{{ row.folder.diffStats.changed }}</span>
+                  <span v-if="row.folder.diffStats.deleted > 0" class="text-red-500 dark:text-red-400">-{{ row.folder.diffStats.deleted }}</span>
+                </div>
+                <span
+                  class="ml-auto shrink-0 text-xs"
+                  :class="row.folder.diffStats
+                    ? row.folder.diffStats.sizeDelta > 0
+                      ? 'font-medium text-green-600 dark:text-green-400'
+                      : row.folder.diffStats.sizeDelta < 0
+                        ? 'font-medium text-red-500 dark:text-red-400'
+                        : 'text-gray-400 dark:text-gray-500'
+                    : 'text-gray-400 dark:text-gray-500'"
+                >
+                  <template v-if="row.folder.normalStats">
+                    {{ formatBytes(row.folder.normalStats.totalSize) }}
+                  </template>
+                  <template v-else-if="row.folder.diffStats && row.folder.diffStats.sizeDelta !== 0">
+                    {{ row.folder.diffStats.sizeDelta > 0 ? '+' : '-' }}{{ formatBytes(Math.abs(row.folder.diffStats.sizeDelta)) }}
+                  </template>
+                  <template v-else>-</template>
                 </span>
               </div>
-              <span class="ml-auto shrink-0 text-xs text-gray-400 dark:text-gray-500">{{ getFileDisplaySize(file) }}</span>
-            </div>
 
-            <div
-              v-if="currentDirItems.folders.length === 0 && currentDirItems.files.length === 0"
-              class="py-8 text-center text-sm text-gray-400 dark:text-gray-500"
-            >
-              此目录为空
-            </div>
+              <div
+                v-else-if="row.file"
+                class="flex h-full cursor-pointer items-center gap-2 border-b border-gray-100 px-3 py-2 hover:bg-gray-50 dark:border-gray-800 dark:hover:bg-gray-800/60"
+                :class="selectedFile?.remoteName === row.file.remoteName ? 'bg-blue-50 dark:bg-blue-900/20' : ''"
+                @click="selectFile(row.file)"
+              >
+                <LucideFile class="h-4 w-4 shrink-0 text-gray-400" />
+                <div class="min-w-0 flex-1">
+                  <span class="min-w-0 truncate text-sm" :class="getFileColor(row.file.changeType)">
+                    {{ getFilename(row.file.remoteName) }}
+                  </span>
+                </div>
+                <span class="ml-auto shrink-0 text-xs text-gray-400 dark:text-gray-500">{{ getFileDisplaySize(row.file) }}</span>
+              </div>
+            </template>
+          </VirtualRows>
+          <div
+            v-else
+            class="py-8 text-center text-sm text-gray-400 dark:text-gray-500"
+          >
+            此目录为空
           </div>
         </template>
       </template>

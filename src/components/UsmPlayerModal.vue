@@ -23,8 +23,9 @@ interface Props {
    * 但服务器仍可从本地游戏文件取字节，仍需做一次格式探测以选对播放通路。
    */
   localAvailable?: boolean
-  /** 后端静默使用历史同源文件时，仍由前端保留原文件名显示。 */
-  serverAlias?: boolean
+  contentVersion?: string
+  expectedMd5?: string | null
+  expectedSize?: number | null
 }
 
 const props = defineProps<Props>()
@@ -38,6 +39,29 @@ function getGameDir(gameId: string): string | null {
   catch {
     return null
   }
+}
+
+function mediaParams() {
+  const params = new URLSearchParams({ game: props.gameId, file: props.filePath })
+  const gameDir = getGameDir(props.gameId)
+  if (gameDir)
+    params.set('game_dir', gameDir)
+  if (props.directDownloadUrl)
+    params.set('url', props.directDownloadUrl)
+  if (props.bestChunkVersion)
+    params.set('version', props.bestChunkVersion)
+  if (props.contentVersion)
+    params.set('content_version', props.contentVersion)
+  if (props.expectedMd5)
+    params.set('expected_md5', props.expectedMd5)
+  if (props.expectedSize != null)
+    params.set('expected_size', String(props.expectedSize))
+  return params
+}
+
+function matchesResource(file: ParsedFile) {
+  return file.path === props.filePath && (props.expectedSize == null || file.size === props.expectedSize)
+    && (!props.expectedMd5 || file.checksum.toLowerCase() === props.expectedMd5.toLowerCase())
 }
 
 const videoRef = ref<HTMLVideoElement | null>(null)
@@ -582,16 +606,7 @@ async function loadAdxAudio(usmBytes: Uint8Array, signal: AbortSignal) {
 
 /** 获取完整 USM 字节 (通过服务器代理) */
 async function fetchUsmBytes(signal: AbortSignal): Promise<Uint8Array> {
-  const params = new URLSearchParams()
-  params.set('game', props.gameId)
-  params.set('file', props.filePath)
-  const gameDir = getGameDir(props.gameId)
-  if (gameDir)
-    params.set('game_dir', gameDir)
-  if (props.directDownloadUrl)
-    params.set('url', props.directDownloadUrl)
-  if (props.bestChunkVersion)
-    params.set('version', props.bestChunkVersion)
+  const params = mediaParams()
   const res = await fetch(`${API_BASE}/api/usm-proxy?${params}`, { signal })
   if (!res.ok)
     throw new Error(`HTTP ${res.status}`)
@@ -662,14 +677,7 @@ async function probeVideoFormat(signal: AbortSignal): Promise<'vp9' | 'h264' | '
   // 本地游戏文件优先, 直链失败自动回退 chunk)
   if (props.directDownloadUrl || props.bestChunkVersion || props.localAvailable) {
     try {
-      const params = new URLSearchParams({ game: props.gameId, file: props.filePath })
-      const gameDir = getGameDir(props.gameId)
-      if (gameDir)
-        params.set('game_dir', gameDir)
-      if (props.directDownloadUrl)
-        params.set('url', props.directDownloadUrl)
-      if (props.bestChunkVersion)
-        params.set('version', props.bestChunkVersion)
+      const params = mediaParams()
       const res = await fetch(`${API_BASE}/api/usm-detect?${params}`, { signal })
       if (res.ok) {
         const data = await res.json() as { format?: string }
@@ -710,7 +718,7 @@ async function fetchFirstChunk(signal: AbortSignal): Promise<Uint8Array | null> 
     catch {
       continue
     }
-    const match = parsed.files.find(f => f.path === props.filePath)
+    const match = parsed.files.find(matchesResource)
     if (match && match.chunks.length) {
       const first = match.chunks.find(c => c.offset === 0)
       if (!first)
@@ -734,16 +742,7 @@ async function playServerVp9(signal: AbortSignal) {
   audioStatusText.value = ''
   audioChannelList.value = []
   try {
-    const params = new URLSearchParams()
-    params.set('game', props.gameId)
-    params.set('file', props.filePath)
-    const gameDir = getGameDir(props.gameId)
-    if (gameDir)
-      params.set('game_dir', gameDir)
-    if (props.directDownloadUrl)
-      params.set('url', props.directDownloadUrl)
-    if (props.bestChunkVersion)
-      params.set('version', props.bestChunkVersion)
+    const params = mediaParams()
     params.set('audio', '0')
     const res = await fetch(`${API_BASE}/api/usm-webm?${params}`, { signal })
     if (!res.ok) {
@@ -811,16 +810,7 @@ async function playH264(signal: AbortSignal) {
 
   try {
     // 服务器转换端点: 带 game+file (查 key 解密) + version (直链失效时回退 chunk 组装)
-    const params = new URLSearchParams()
-    params.set('game', props.gameId)
-    params.set('file', props.filePath)
-    const gameDir = getGameDir(props.gameId)
-    if (gameDir)
-      params.set('game_dir', gameDir)
-    if (props.directDownloadUrl)
-      params.set('url', props.directDownloadUrl)
-    if (props.bestChunkVersion)
-      params.set('version', props.bestChunkVersion)
+    const params = mediaParams()
     const mp4Url = `${API_BASE}/api/usm-mp4?${params}`
 
     const res = await fetch(mp4Url, { signal })
@@ -1053,16 +1043,7 @@ async function streamDirect(
   signal: AbortSignal,
 ) {
   // 通过服务器代理获取 USM (浏览器无法直连外部 CDN; 直链失效自动回退 chunk 组装)
-  const params = new URLSearchParams()
-  params.set('game', props.gameId)
-  params.set('file', props.filePath)
-  const gameDir = getGameDir(props.gameId)
-  if (gameDir)
-    params.set('game_dir', gameDir)
-  if (props.directDownloadUrl)
-    params.set('url', props.directDownloadUrl)
-  if (props.bestChunkVersion)
-    params.set('version', props.bestChunkVersion)
+  const params = mediaParams()
   const res = await fetch(`${API_BASE}/api/usm-proxy?${params}`, { signal })
   if (!res.ok) {
     const err = new Error(`HTTP ${res.status}`)
@@ -1134,7 +1115,7 @@ async function streamChunks(
         throw e
       continue
     }
-    const match = parsed.files.find(f => f.path === props.filePath)
+    const match = parsed.files.find(matchesResource)
     if (match) {
       foundFile = match
       chunkUrlPrefix = m.chunk_download.url_prefix

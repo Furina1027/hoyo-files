@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import type { PredownloadDirData, PredownloadSummary } from '@/api/predownload'
+import { useQueryClient } from '@tanstack/vue-query'
+import { invalidateGameData } from '@/api/files'
 import { usePredownloadDir, usePredownloadSummary } from '@/api/predownload'
 import { API_BASE } from '@/constants/core'
 import { downloadChunks } from '@/utils/chunk'
@@ -9,6 +11,7 @@ import { compareSemver } from '@/utils/semver'
 
 const route = useRoute()
 const gameId = computed(() => route.params.gameId as string)
+const queryClient = useQueryClient()
 
 const summaryQuery = usePredownloadSummary(gameId)
 const refreshing = ref(false)
@@ -21,6 +24,7 @@ const activeTag = ref<string | null>(null)
 const searchQuery = ref('')
 const changeTypeFilter = ref<'added' | 'modified' | 'deleted' | null>(null)
 const currentPath = ref<string[]>([])
+const searchOffset = ref(0)
 
 // 「更新前版本」可选项, 按 semver 降序 (最新在前)。
 // payload 里的 tags 顺序来自官方 manifest 中 patch 条目的出现次序 (refresh.mjs
@@ -32,34 +36,40 @@ const sortedTags = computed(() =>
 )
 
 watch(summary, (value) => {
-  if (!value)
+  if (!value) {
+    activeTag.value = null
     return
+  }
   if (!activeTag.value || !value.tags.includes(activeTag.value))
     activeTag.value = sortedTags.value[0] ?? null
 }, { immediate: true })
 
-watch([activeTag, searchQuery, changeTypeFilter], () => {
+watch([gameId, activeTag, searchQuery, changeTypeFilter], () => {
   currentPath.value = []
+  searchOffset.value = 0
 })
 
-const dirQuery = usePredownloadDir(gameId, activeTag, currentPath, searchQuery)
+const dirQuery = usePredownloadDir(gameId, activeTag, currentPath, searchQuery, changeTypeFilter, searchOffset)
 const dirData = computed(() => dirQuery.data.value)
 
 async function handleRefresh() {
+  const game = gameId.value
   refreshing.value = true
   refreshError.value = null
   refreshResult.value = null
   try {
-    const res = await fetch(`${API_BASE}/api/refresh/${gameId.value}`, { method: 'POST' })
+    const res = await fetch(`${API_BASE}/api/refresh/${game}`, { method: 'POST' })
     const data = await res.json()
+    if (res.ok)
+      await invalidateGameData(queryClient, game)
+    if (game !== gameId.value)
+      return
     if (data.error)
       refreshError.value = data.error
     else if (data.predownload?.error)
       refreshError.value = data.predownload.error
     else
       refreshResult.value = data.predownload?.tag ? `已更新为预下载 ${data.predownload.tag}` : '已刷新 (当前无预下载)'
-    await summaryQuery.refetch()
-    await dirQuery.refetch()
   }
   catch (err) {
     refreshError.value = (err as Error).message
@@ -110,7 +120,7 @@ function selectFile(file: PredownloadDirData['files'][number]) {
   selectedFile.value = selectedFile.value?.file === file.file ? null : file
 }
 
-watch([activeTag, searchQuery, changeTypeFilter, currentPath], () => {
+watch([gameId, activeTag, searchQuery, changeTypeFilter, currentPath, searchOffset], () => {
   selectedFile.value = null
   clearSelection()
 })
@@ -135,12 +145,14 @@ const selectedSize = computed(() => {
   const dirs = dirData.value?.dirs ?? []
   for (const d of dirs) {
     if (selectedDirs.value.has([...currentPath.value, d.name].join('/')))
-      total += d.size
+      total += d.download_size ?? d.size
   }
   return total
 })
 
 function toggleFile(file: string) {
+  if (!visibleFiles.value.some(item => item.file === file && item.type !== 'deleted'))
+    return
   const next = new Set(selectedFiles.value)
   if (next.has(file))
     next.delete(file)
@@ -150,6 +162,8 @@ function toggleFile(file: string) {
 }
 
 function toggleDir(name: string) {
+  if (!visibleDirs.value.some(dir => dir.name === name && dir.added + dir.modified > 0))
+    return
   const key = [...currentPath.value, name].join('/')
   const next = new Set(selectedDirs.value)
   if (next.has(key))
@@ -162,8 +176,8 @@ function toggleDir(name: string) {
 function toggleAllVisible() {
   const fnext = new Set(selectedFiles.value)
   const dnext = new Set(selectedDirs.value)
-  const visibleFilesList = visibleFiles.value
-  const visibleDirsList = visibleDirs.value
+  const visibleFilesList = visibleFiles.value.filter(file => file.type !== 'deleted')
+  const visibleDirsList = visibleDirs.value.filter(dir => dir.added + dir.modified > 0)
   // 全部选中时点击 → 全不选; 否则全部选中
   const allSelected = visibleFilesList.every(f => fnext.has(f.file))
     && visibleDirsList.every(d => dnext.has([...currentPath.value, d.name].join('/')))
@@ -191,7 +205,7 @@ function clearSelection() {
 // ---- 下载 ----
 
 const downloading = ref(false)
-const downloadResult = ref<{ ok: number, failed: number, skipped: number, errors: { file: string, error: string }[] } | null>(null)
+const downloadResult = ref<{ ok: number, failed: number, skipped: number, outputDir?: string, errors: { file: string, error: string }[] } | null>(null)
 const downloadProgress = ref<{ processed: number, total: number, current: string, kind: string, status: string, error?: string } | null>(null)
 const singleDownloading = ref<Set<string>>(new Set())
 const downloadControllers = new Set<AbortController>()
@@ -278,7 +292,10 @@ async function handleDownloadSelected() {
   const dirs = [...selectedDirs.value]
   if (files.length === 0 && dirs.length === 0)
     return
-  await handleDownload(files.length ? files : null, dirs.length ? dirs : null, `选中 (${files.length + dirs.length})`)
+  const kind = changeTypeFilter.value
+  if (kind === 'deleted')
+    return
+  await handleDownload(files.length ? files : null, dirs.length ? dirs : null, `选中 (${files.length + dirs.length})`, kind)
 }
 
 async function handleDownload(files: string[] | null, dirs: string[] | null, label: string, kinds?: string | null, context = downloadContext()) {
@@ -301,7 +318,7 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
     const reader = res.body?.getReader()
     const decoder = new TextDecoder()
     let buffer = ''
-    let done: { ok?: { skipped?: boolean }[], failed?: { file: string, error: string }[] } | null = null
+    let done: { ok?: { skipped?: boolean }[], failed?: { file: string, error: string }[], output_dir?: string } | null = null
     let streamError: string | null = null
 
     if (reader) {
@@ -350,6 +367,7 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
       ok: (doneResult.ok?.length ?? 0),
       failed: (doneResult.failed?.length ?? 0),
       skipped: (doneResult.ok?.filter(x => x.skipped).length ?? 0),
+      outputDir: doneResult.output_dir,
       errors: doneResult.failed ?? [],
     }
   }
@@ -584,6 +602,9 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
               (已存在 {{ downloadResult.skipped }})
             </template>
           </p>
+          <p v-if="downloadResult.outputDir" class="mt-1 break-all text-gray-500 dark:text-gray-400">
+            保存目录 {{ downloadResult.outputDir }}
+          </p>
           <p v-for="err in downloadResult.errors.slice(0, 5)" :key="err.file" class="mt-0.5 text-red-500">
             {{ err.file }}: {{ err.error }}
           </p>
@@ -618,17 +639,25 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
           </button>
         </div>
         <span class="ml-auto text-xs text-gray-400 dark:text-gray-500">
-          <template v-if="searchQuery.trim() && dirData?.truncated">搜索结果过多, 仅显示前 300 条</template>
+          <template v-if="searchQuery.trim() && dirData?.total != null">共 {{ dirData.total }} 项 · 第 {{ Math.floor(searchOffset / 300) + 1 }} 页</template>
           <template v-else>共 {{ visibleDirs.length + visibleFiles.length }} 项</template>
         </span>
         <button
-          v-if="visibleDirs.length + visibleFiles.length > 0"
+          v-if="visibleDirs.some(dir => dir.added + dir.modified > 0) || visibleFiles.some(file => file.type !== 'deleted')"
           class="rounded-md border border-gray-300 px-2 py-1 text-xs text-gray-600 transition-colors hover:bg-gray-100 dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-800"
           :disabled="downloading"
           @click="toggleAllVisible()"
         >
           全选当前
         </button>
+        <template v-if="searchQuery.trim() && dirData?.total != null">
+          <button class="rounded border px-2 py-1 text-xs disabled:opacity-40" :disabled="downloading || searchOffset === 0" @click="searchOffset = Math.max(0, searchOffset - 300)">
+            上一页
+          </button>
+          <button class="rounded border px-2 py-1 text-xs disabled:opacity-40" :disabled="downloading || !dirData.truncated" @click="searchOffset += 300">
+            下一页
+          </button>
+        </template>
       </div>
 
       <!-- 目录浏览 -->
@@ -680,6 +709,7 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
                   type="checkbox"
                   class="h-3.5 w-3.5 shrink-0 cursor-pointer accent-blue-600"
                   :checked="selectedDirs.has([...currentPath, dir.name].join('/'))"
+                  :disabled="dir.added + dir.modified === 0"
                   @click.stop="toggleDir(dir.name)"
                 >
                 <LucideFolder class="h-4 w-4 shrink-0 text-yellow-400" />
@@ -708,6 +738,7 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
                   type="checkbox"
                   class="h-3.5 w-3.5 shrink-0 cursor-pointer accent-blue-600"
                   :checked="selectedFiles.has(file.file)"
+                  :disabled="file.type === 'deleted'"
                   @click.stop="toggleFile(file.file)"
                 >
                 <LucideFile class="h-4 w-4 shrink-0 text-gray-400" />

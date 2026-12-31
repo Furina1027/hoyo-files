@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import type { ChunkManifest, FileBrowserSource, GameFileRecord, VersionData } from '@/types'
-import { fetchChunkInfo, fetchFileList, useGameVersions } from '@/api/files'
+import { fetchChunkInfo, fetchFileList, useGameDataRevision, useGameVersions } from '@/api/files'
 import { AUDIO_LANG_FILES, AUDIO_LANG_LABELS, GameList } from '@/constants/core'
 import { useDownload } from '@/store/download'
+import { loadScopedManifests } from '@/utils/scopedManifests'
 import { sortVersions } from '@/utils/semver'
 
 const route = useRoute()
@@ -10,6 +11,7 @@ const gameId = computed(() => route.params.gameId as string)
 const download = useDownload()
 
 const versionsQuery = useGameVersions(gameId)
+const dataRevision = useGameDataRevision(gameId)
 
 const sortedVersionListDesc = computed<string[]>(() => {
   if (!versionsQuery.data.value)
@@ -30,7 +32,8 @@ const diffVersionMainFileLists = ref<Record<string, GameFileRecord[]>>({})
 const diffAudioFileLists = ref<Record<string, Record<string, GameFileRecord[]>>>({})
 const loadingDiffVersions = ref<Set<string>>(new Set())
 const diffVersionErrors = ref<Record<string, string | null>>({})
-const chunkManifestCache = ref<Record<string, ChunkManifest[]>>({})
+const chunkManifestCache = new Map<string, ChunkManifest[]>()
+const chunkDownloadError = ref<string | null>(null)
 const diffVersionLoadTasks = new Map<string, Promise<void>>()
 const diffAudioLoadTasks = new Map<string, Promise<void>>()
 // 切游戏时中止在途的文件列表请求: 只清 Map 不够, 旧游戏的响应回来照样会写。
@@ -73,7 +76,8 @@ function resetDiffState() {
   diffAudioFileLists.value = {}
   loadingDiffVersions.value = new Set()
   diffVersionErrors.value = {}
-  chunkManifestCache.value = {}
+  chunkManifestCache.clear()
+  chunkDownloadError.value = null
   diffVersionLoadTasks.clear()
   diffAudioLoadTasks.clear()
 }
@@ -250,11 +254,15 @@ async function loadDiffAudioLang(lang: string, force: boolean = false) {
 }
 
 async function loadDiffSources(force: boolean = false) {
+  const signal = fileListController.signal
   const versions = [...new Set([diffVersionA.value, diffVersionB.value].filter(Boolean) as string[])]
   if (versions.length < 2)
     return
 
   await Promise.all(versions.map(version => loadDiffVersionFileList(version, force)))
+
+  if (signal.aborted)
+    return
 
   await Promise.all([...activeAudioLangs.value].map(lang => loadDiffAudioLang(lang, force)))
 }
@@ -282,21 +290,29 @@ watch([diffVersionA, diffVersionB], ([vA, vB], [oldA, oldB]) => {
     loadDiffSources()
 }, { immediate: true })
 
-async function getChunkManifests(version: string) {
-  if (chunkManifestCache.value[version])
-    return chunkManifestCache.value[version]
-  const chunkInfo = await fetchChunkInfo(gameId.value, version)
-  chunkManifestCache.value = {
-    ...chunkManifestCache.value,
-    [version]: chunkInfo.manifests,
-  }
-  return chunkInfo.manifests
-}
+watch(dataRevision, () => {
+  loadingAudioLangs.clear()
+  resetDiffState()
+  if (!sortedVersionListDesc.value.includes(diffVersionA.value ?? '') || !sortedVersionListDesc.value.includes(diffVersionB.value ?? ''))
+    initDiffVersions()
+  void loadDiffSources()
+})
 
 async function onDownloadChunkFile(payload: { file: GameFileRecord, version: string }) {
-  const manifests = await getChunkManifests(payload.version)
-  download.addChunkFileTask(payload.file, manifests, gameId.value, payload.version)
-  download.openList()
+  const game = gameId.value
+  const signal = fileListController.signal
+  chunkDownloadError.value = null
+  try {
+    const manifests = await loadScopedManifests(chunkManifestCache, game, payload.version, signal, () => gameId.value, fetchChunkInfo)
+    if (!manifests || signal.aborted || gameId.value !== game)
+      return
+    download.addChunkFileTask(payload.file, manifests, game, payload.version)
+    download.openList()
+  }
+  catch (error) {
+    if (!signal.aborted && gameId.value === game)
+      chunkDownloadError.value = (error as Error).message
+  }
 }
 
 function buildDiffSource(version: string | null): FileBrowserSource | null {
@@ -398,6 +414,10 @@ function onBrowserLoad() {
           </button>
         </div>
       </div>
+
+      <p v-if="chunkDownloadError" role="alert" class="shrink-0 px-4 py-2 text-xs text-red-500">
+        {{ chunkDownloadError }}
+      </p>
 
       <FileBrowser
         v-if="diffSourceA && diffSourceB"
