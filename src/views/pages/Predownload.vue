@@ -3,6 +3,7 @@ import type { PredownloadDirData, PredownloadSummary } from '@/api/predownload'
 import { usePredownloadDir, usePredownloadSummary } from '@/api/predownload'
 import { API_BASE } from '@/constants/core'
 import { downloadChunks } from '@/utils/chunk'
+import { createDownloadSink } from '@/utils/downloadFile'
 import { formatBytes } from '@/utils/file'
 import { compareSemver } from '@/utils/semver'
 
@@ -13,30 +14,6 @@ const summaryQuery = usePredownloadSummary(gameId)
 const refreshing = ref(false)
 const refreshError = ref<string | null>(null)
 const refreshResult = ref<string | null>(null)
-
-async function handleRefresh() {
-  refreshing.value = true
-  refreshError.value = null
-  refreshResult.value = null
-  try {
-    const res = await fetch(`${API_BASE}/api/refresh/${gameId.value}`, { method: 'POST' })
-    const data = await res.json()
-    if (data.error)
-      refreshError.value = data.error
-    else if (data.predownload?.error)
-      refreshError.value = data.predownload.error
-    else
-      refreshResult.value = data.predownload?.tag ? `已更新为预下载 ${data.predownload.tag}` : '已刷新 (当前无预下载)'
-    await summaryQuery.refetch()
-    await dirQuery.refetch()
-  }
-  catch (err) {
-    refreshError.value = (err as Error).message
-  }
-  finally {
-    refreshing.value = false
-  }
-}
 
 const summary = computed<PredownloadSummary | null>(() => summaryQuery.data.value ?? null)
 
@@ -67,6 +44,30 @@ watch([activeTag, searchQuery, changeTypeFilter], () => {
 
 const dirQuery = usePredownloadDir(gameId, activeTag, currentPath, searchQuery)
 const dirData = computed(() => dirQuery.data.value)
+
+async function handleRefresh() {
+  refreshing.value = true
+  refreshError.value = null
+  refreshResult.value = null
+  try {
+    const res = await fetch(`${API_BASE}/api/refresh/${gameId.value}`, { method: 'POST' })
+    const data = await res.json()
+    if (data.error)
+      refreshError.value = data.error
+    else if (data.predownload?.error)
+      refreshError.value = data.predownload.error
+    else
+      refreshResult.value = data.predownload?.tag ? `已更新为预下载 ${data.predownload.tag}` : '已刷新 (当前无预下载)'
+    await summaryQuery.refetch()
+    await dirQuery.refetch()
+  }
+  catch (err) {
+    refreshError.value = (err as Error).message
+  }
+  finally {
+    refreshing.value = false
+  }
+}
 
 const activeStats = computed(() => {
   if (!summary.value || !activeTag.value)
@@ -193,70 +194,78 @@ const downloading = ref(false)
 const downloadResult = ref<{ ok: number, failed: number, skipped: number, errors: { file: string, error: string }[] } | null>(null)
 const downloadProgress = ref<{ processed: number, total: number, current: string, kind: string, status: string, error?: string } | null>(null)
 const singleDownloading = ref<Set<string>>(new Set())
+const downloadControllers = new Set<AbortController>()
+
+function abortDownloads() {
+  for (const controller of downloadControllers)
+    controller.abort()
+  downloadControllers.clear()
+}
+
+watch(gameId, abortDownloads)
+onBeforeUnmount(abortDownloads)
 
 function gameDir() {
   return localStorage.getItem(`game_dir_${gameId.value}`) || ''
 }
 
-function triggerDownload(filename: string, data: Uint8Array<ArrayBuffer>) {
-  const blob = new Blob([data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength)], { type: 'application/octet-stream' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(url), 30000)
+function downloadContext() {
+  return { game: gameId.value, tag: activeTag.value, buildId: summary.value?.build_id, gameDirectory: gameDir() }
 }
 
 /** 单文件下载: 优先浏览器端 chunk 直下 (与文件列表页相同, 无需本地客户端文件) */
 async function handleSingleDownload(filePath: string) {
   const filename = filePath.slice(filePath.lastIndexOf('/') + 1)
+  const context = downloadContext()
+  const controller = new AbortController()
+  downloadControllers.add(controller)
   const next = new Set(singleDownloading.value)
   next.add(filePath)
   singleDownloading.value = next
   try {
-    let info: { chunks: { id: string, offset: number, compressed_size: number, uncompressed_size: number }[], url_prefix: string, size: number } | null = null
+    let info: { chunks: { id: string, offset: number, compressed_size: number, uncompressed_size: number, compressed_md5: string, uncompressed_md5: string }[], url_prefix: string, url_suffix?: string, size: number, md5: string } | null = null
     try {
-      const res = await fetch(`${API_BASE}/api/predownload-chunkinfo/${gameId.value}?file=${encodeURIComponent(filePath)}`)
+      const params = new URLSearchParams({ file: filePath, tag: context.tag ?? '', build_id: context.buildId ?? '' })
+      const res = await fetch(`${API_BASE}/api/predownload-chunkinfo/${context.game}?${params}`, { signal: controller.signal })
       if (res.ok)
         info = await res.json()
     }
     catch { /* 回退服务器下载 */ }
+    controller.signal.throwIfAborted()
 
-    if (info?.chunks?.length && info.url_prefix) {
+    if (info?.chunks && info.url_prefix && info.md5) {
       // 浏览器端直下 (与文件列表页相同); 失败 (如沙箱无法访问 CDN) 则回退服务器下载
+      const sink = await createDownloadSink(filename, 'application/octet-stream', info.size)
       try {
         const chunks = [...info.chunks].sort((a, b) => a.offset - b.offset)
-        const buffers: Uint8Array[] = []
-        const controller = new AbortController()
         await downloadChunks(
-          chunks.map(c => ({ id: c.id, checksum: '', offset: c.offset, compressedSize: c.compressed_size, uncompressedSize: c.uncompressed_size })),
+          chunks.map(c => ({ id: c.id, checksum: c.uncompressed_md5, compressedChecksum: c.compressed_md5, offset: c.offset, compressedSize: c.compressed_size, uncompressedSize: c.uncompressed_size })),
           info.url_prefix,
           controller.signal,
-          (decompressed) => { buffers.push(decompressed) },
+          bytes => sink.write(bytes),
+          { size: info.size, checksum: info.md5, urlSuffix: info.url_suffix },
         )
-        const merged = new Uint8Array(info.size)
-        let pos = 0
-        for (const buf of buffers) {
-          merged.set(buf, pos)
-          pos += buf.length
-        }
-        triggerDownload(filename, merged)
+        controller.signal.throwIfAborted()
+        await sink.finish(controller.signal)
         downloadResult.value = { ok: 1, failed: 0, skipped: 0, errors: [] }
       }
       catch {
-        await handleDownload([filePath], null, filePath)
+        await sink.abort()
+        controller.signal.throwIfAborted()
+        await handleDownload([filePath], null, filePath, null, context)
       }
     }
     else {
       // 目标版本 chunk 数据不可用 → 服务器 diff 重建
-      await handleDownload([filePath], null, filePath)
+      await handleDownload([filePath], null, filePath, null, context)
     }
   }
   catch (err) {
-    downloadResult.value = { ok: 0, failed: 1, skipped: 0, errors: [{ file: filePath, error: (err as Error).message }] }
+    if (!controller.signal.aborted)
+      downloadResult.value = { ok: 0, failed: 1, skipped: 0, errors: [{ file: filePath, error: (err as Error).message }] }
   }
   finally {
+    downloadControllers.delete(controller)
     const next2 = new Set(singleDownloading.value)
     next2.delete(filePath)
     singleDownloading.value = next2
@@ -272,16 +281,21 @@ async function handleDownloadSelected() {
   await handleDownload(files.length ? files : null, dirs.length ? dirs : null, `选中 (${files.length + dirs.length})`)
 }
 
-async function handleDownload(files: string[] | null, dirs: string[] | null, label: string, kinds?: string | null) {
+async function handleDownload(files: string[] | null, dirs: string[] | null, label: string, kinds?: string | null, context = downloadContext()) {
+  const controller = new AbortController()
+  downloadControllers.add(controller)
   downloading.value = true
   downloadResult.value = null
   downloadProgress.value = null
   try {
-    const res = await fetch(`${API_BASE}/api/predownload-download/${gameId.value}`, {
+    const res = await fetch(`${API_BASE}/api/predownload-download/${context.game}`, {
       method: 'POST',
       // 不带 Content-Type: 保持简单请求, 避免 CORS preflight (IAB 沙箱 preflight 会挂起)
-      body: JSON.stringify({ files, dirs, kinds: kinds ?? null, tag: activeTag.value, game_dir: gameDir() || null }),
+      body: JSON.stringify({ files, dirs, kinds: kinds ?? null, tag: context.tag, build_id: context.buildId, game_dir: context.gameDirectory || null }),
+      signal: controller.signal,
     })
+    if (!res.ok)
+      throw new Error((await res.text()) || `HTTP ${res.status}`)
 
     // 服务器以 NDJSON 流式返回进度; 每行: {type:'progress'|'done'|'error', ...}
     const reader = res.body?.getReader()
@@ -296,10 +310,11 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
         if (finished)
           break
         buffer += decoder.decode(value, { stream: true })
-        let nl: number
-        while ((nl = buffer.indexOf('\n')) >= 0) {
+        let nl = buffer.indexOf('\n')
+        while (nl >= 0) {
           const line = buffer.slice(0, nl).trim()
           buffer = buffer.slice(nl + 1)
+          nl = buffer.indexOf('\n')
           if (!line)
             continue
           try {
@@ -328,13 +343,8 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
 
     if (streamError)
       throw new Error(streamError)
-    if (!done) {
-      // 非流式响应 (兼容旧实现/代理), 走 JSON
-      const data = await res.json().catch(() => null)
-      if (data?.error)
-        throw new Error(data.error)
-      done = data ?? {}
-    }
+    if (!done)
+      throw new Error('下载响应提前结束，未收到最终结果')
     const doneResult = done ?? {}
     downloadResult.value = {
       ok: (doneResult.ok?.length ?? 0),
@@ -344,9 +354,11 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
     }
   }
   catch (err) {
-    downloadResult.value = { ok: 0, failed: 1, skipped: 0, errors: [{ file: label, error: (err as Error).message }] }
+    if (!controller.signal.aborted)
+      downloadResult.value = { ok: 0, failed: 1, skipped: 0, errors: [{ file: label, error: (err as Error).message }] }
   }
   finally {
+    downloadControllers.delete(controller)
     downloading.value = false
   }
 }
@@ -387,7 +399,9 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
         <LucideRefreshCw v-else class="h-3.5 w-3.5" />
         {{ refreshing ? '刷新中...' : '从官方接口刷新' }}
       </button>
-      <p v-if="refreshError" class="text-xs text-red-500">{{ refreshError }}</p>
+      <p v-if="refreshError" class="text-xs text-red-500">
+        {{ refreshError }}
+      </p>
     </div>
 
     <template v-else>
@@ -443,21 +457,27 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
         <div v-if="activeStats" class="mt-3 flex flex-wrap items-end gap-3">
           <div class="grid flex-1 grid-cols-3 gap-3 sm:max-w-lg">
             <div class="rounded-lg border border-green-200 bg-green-50 px-3 py-2 dark:border-green-700/50 dark:bg-green-900/20">
-              <p class="text-xs text-green-600 dark:text-green-400">新增文件</p>
+              <p class="text-xs text-green-600 dark:text-green-400">
+                新增文件
+              </p>
               <p class="mt-0.5 text-lg font-bold text-green-700 dark:text-green-300">
                 {{ activeStats.added }}
                 <span class="text-xs font-normal opacity-70">{{ formatBytes(activeStats.added_size) }}</span>
               </p>
             </div>
             <div class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 dark:border-amber-700/50 dark:bg-amber-900/20">
-              <p class="text-xs text-amber-600 dark:text-amber-400">修改文件</p>
+              <p class="text-xs text-amber-600 dark:text-amber-400">
+                修改文件
+              </p>
               <p class="mt-0.5 text-lg font-bold text-amber-700 dark:text-amber-300">
                 {{ activeStats.modified }}
                 <span class="text-xs font-normal opacity-70">{{ formatBytes(activeStats.modified_size) }}</span>
               </p>
             </div>
             <div class="rounded-lg border border-red-200 bg-red-50 px-3 py-2 dark:border-red-700/50 dark:bg-red-900/20">
-              <p class="text-xs text-red-600 dark:text-red-400">删除文件</p>
+              <p class="text-xs text-red-600 dark:text-red-400">
+                删除文件
+              </p>
               <p class="mt-0.5 text-lg font-bold text-red-700 dark:text-red-300">
                 {{ activeStats.deleted }}
                 <span class="text-xs font-normal opacity-70">{{ formatBytes(activeStats.deleted_size) }}</span>
@@ -560,7 +580,9 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
         <div v-if="downloadResult" class="mt-2 rounded-md bg-gray-50 px-3 py-2 text-xs dark:bg-gray-900/50">
           <p class="text-gray-600 dark:text-gray-400">
             下载完成: 成功 {{ downloadResult.ok }} / 失败 {{ downloadResult.failed }}
-            <template v-if="downloadResult.skipped"> (已存在 {{ downloadResult.skipped }})</template>
+            <template v-if="downloadResult.skipped">
+              (已存在 {{ downloadResult.skipped }})
+            </template>
           </p>
           <p v-for="err in downloadResult.errors.slice(0, 5)" :key="err.file" class="mt-0.5 text-red-500">
             {{ err.file }}: {{ err.error }}
@@ -649,7 +671,7 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
               <!-- 目录行 -->
               <div
                 v-for="dir in visibleDirs"
-                :key="'d:' + dir.name"
+                :key="`d:${dir.name}`"
                 class="flex cursor-pointer items-center gap-2 border-b border-gray-100 px-3 py-2 hover:bg-gray-50 dark:border-gray-800 dark:hover:bg-gray-800/60"
                 :class="selectedDirs.has([...currentPath, dir.name].join('/')) ? 'bg-blue-50 dark:bg-blue-900/20' : ''"
                 @click="currentPath = [...currentPath, dir.name]"
@@ -677,7 +699,7 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
               <!-- 文件行: 点击查看详情; 复选框批量选择 -->
               <div
                 v-for="file in visibleFiles"
-                :key="'f:' + file.file"
+                :key="`f:${file.file}`"
                 class="flex cursor-pointer items-center gap-2 border-b border-gray-100 px-3 py-2 hover:bg-gray-50 dark:border-gray-800 dark:hover:bg-gray-800/60"
                 :class="(selectedFile?.file === file.file || selectedFiles.has(file.file)) ? 'bg-blue-50 dark:bg-blue-900/20' : ''"
                 @click="selectFile(file)"

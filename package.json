@@ -10,10 +10,12 @@
     "lint": "eslint src",
     "lintf": "eslint src --fix",
     "server": "node server/server.mjs",
-    "start": "node server/server.mjs"
+    "start": "node server/server.mjs",
+    "test": "node --experimental-strip-types --test scripts/test_review.mjs"
   },
   "dependencies": {
     "@lucide/vue": "^1.16.0",
+    "@noble/hashes": "2.0.1",
     "@tanstack/vue-query": "^5.100.10",
     "idb": "^8.0.3",
     "pinia": "^3.0.4",

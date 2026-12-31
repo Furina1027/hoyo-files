@@ -20,6 +20,8 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import protobuf from 'protobufjs'
 import { ZSTDDecoder } from 'zstddec'
+import { atomicWrite, fileExists, fileMatches, parseJsonFile, saveResponse, temporaryPath } from './filesystem.mjs'
+import { existingFileWithin, fetchCdn, isSafeRelPath, isSafeVersion, isWithin, safeOutputPath } from './security.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -50,8 +52,10 @@ let _zstd = null
 async function zstd() {
   if (!_zstd) {
     const dec = new ZSTDDecoder()
-    await dec.init()
-    _zstd = dec
+    _zstd = dec.init().then(() => dec).catch((err) => {
+      _zstd = null
+      throw err
+    })
   }
   return _zstd
 }
@@ -59,7 +63,7 @@ async function zstd() {
 async function zstdDecompress(buf, expectedSize) {
   const dec = await zstd()
   const out = dec.decode(new Uint8Array(buf), expectedSize ?? undefined)
-  return Buffer.from(out)
+  return Buffer.from(out.buffer, out.byteOffset, out.byteLength)
 }
 
 // ---------- protobuf (动态 schema, 与 Sophon.proto 一致) ----------
@@ -124,13 +128,23 @@ function md5(buf) {
   return createHash('md5').update(buf).digest('hex')
 }
 
-async function fetchBytes(url, { expectedSize, expectedMd5 } = {}, retries = 3) {
+function snapshotFingerprint(snapshot) {
+  return createHash('sha256').update(JSON.stringify(snapshot?.data ?? null)).digest('hex')
+}
+
+function manifestFingerprint(snapshot) {
+  const manifests = snapshot?.data?.manifests ?? []
+  return JSON.stringify([snapshot?.data?.build_id, manifests.map(ref => [ref.matching_field, ref.manifest?.id, ref.manifest?.checksum])])
+}
+
+async function fetchBytes(url, { expectedSize, expectedMd5, signal } = {}, retries = 3) {
   let lastErr
   for (let i = 0; i < retries; i++) {
     try {
-      const res = await fetch(url, {
+      signal?.throwIfAborted()
+      const res = await fetchCdn(url, {
         headers: { 'User-Agent': UA },
-        signal: AbortSignal.timeout(60_000),
+        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(60_000)]) : AbortSignal.timeout(60_000),
       })
       if (!res.ok)
         throw new Error(`HTTP ${res.status}`)
@@ -142,6 +156,7 @@ async function fetchBytes(url, { expectedSize, expectedMd5 } = {}, retries = 3) 
       return buf
     }
     catch (err) {
+      signal?.throwIfAborted()
       lastErr = err
     }
   }
@@ -151,13 +166,17 @@ async function fetchBytes(url, { expectedSize, expectedMd5 } = {}, retries = 3) 
 async function mapPool(items, limit, fn) {
   const results = new Array(items.length)
   let next = 0
+  let failure
   const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (next < items.length) {
+    while (!failure && next < items.length) {
       const i = next++
-      results[i] = await fn(items[i], i)
+      try { results[i] = await fn(items[i], i) }
+      catch (err) { failure ??= err }
     }
   })
   await Promise.all(workers)
+  if (failure)
+    throw failure
   return results
 }
 
@@ -173,7 +192,7 @@ function cleanUrl(url) {
 function joinUrl(prefix, id, suffix = '') {
   let url = `${cleanUrl(prefix).replace(/\/+$/, '')}/${id}`
   if (suffix)
-    url += `?${suffix}`
+    url += `?${suffix.replace(/^\?/, '')}`
   return url
 }
 
@@ -363,7 +382,7 @@ async function buildPredownloadDiff(buildInfo) {
         if (!p.original_file_name)
           d.added.push(entry)
         else
-          d.modified.push({ ...entry, original_file: p.original_file_name, original_size: Number(p.original_file_size ?? 0) })
+          d.modified.push({ ...entry, original_file: p.original_file_name, original_size: Number(p.original_file_size ?? 0), original_md5: p.original_file_md5 ?? '' })
       }
     }
     for (const dt of man.delete_tags ?? []) {
@@ -461,6 +480,7 @@ async function locateListFileEntries(buildInfo, concurrency = 8, { synthesizeLis
     out.set(key, {
       name,
       urlPrefix: ref?.chunk_download?.url_prefix ?? '',
+      urlSuffix: ref?.chunk_download?.url_suffix ?? '',
       entry: {
         size: Number(entry.size ?? 0),
         md5: entry.md5 ?? '',
@@ -553,36 +573,37 @@ async function downloadVersionLists(gameId, dataDir, version, buildInfo, log = (
   const game = GAMES[gameId]
   const located = await locateListFileEntries(buildInfo, 8, { synthesizeLists: !!game?.synthesize_lists })
   const listDir = path.join(dataDir, gameId, version)
-  fs.mkdirSync(listDir, { recursive: true })
+  await fs.promises.mkdir(listDir, { recursive: true })
   let total = 0
   for (const [key, hit] of located) {
     const out = path.join(listDir, hit.name)
     if (hit.synthetic) {
       // manifest 的 File 消息没有 xxHash64, hash 留空 (仅 FileInfoPanel 按需展示)
       const lines = [...hit.files].sort((a, b) => a.remoteName.localeCompare(b.remoteName))
-      fs.writeFileSync(out, `${lines.map(l => JSON.stringify(l)).join('\n')}\n`, 'utf-8')
+      await atomicWrite(out, `${lines.map(l => JSON.stringify(l)).join('\n')}\n`)
       total += lines.length
       log(`[${gameId}]   ${hit.name} (${key}): 由 manifest 合成 ${lines.length} 条`)
       continue
     }
     if (!hit.urlPrefix) {
-      log(`[${gameId}]   ${hit.name}: manifest 未提供 chunk_download.url_prefix, 跳过`)
-      continue
+      throw new Error(`${hit.name}: manifest 未提供 chunk_download.url_prefix`)
     }
     await downloadChunkFile({
       url_prefix: hit.urlPrefix,
-      url_suffix: '',
+      url_suffix: hit.urlSuffix,
       size: hit.entry.size,
       md5: hit.entry.md5,
       chunks: hit.entry.chunks,
     }, out, log)
-    const count = fs.readFileSync(out, 'utf-8').split('\n').filter(s => s.trim()).length
+    const count = (await fs.promises.readFile(out, 'utf-8')).split('\n').filter(s => s.trim()).length
     total += count
     log(`[${gameId}]   ${hit.name} (${key}): ${hit.entry.size} 字节 / ${count} 条 (${hit.entry.chunks.length} 个 chunk)`)
   }
   const absent = ALL_LIST_FILES.filter(t => !located.has(t.field)).map(t => t.name)
   if (absent.length)
     log(`[${gameId}]   该版本无对应清单文件: ${absent.join(', ')}`)
+  if (!await fileExists(path.join(listDir, 'pkg_version')))
+    throw new Error(`${version} 缺少 pkg_version 清单`)
   return { total, lists: located.size }
 }
 
@@ -597,21 +618,12 @@ async function downloadVersionLists(gameId, dataDir, version, buildInfo, log = (
  */
 async function ensureBuildSnapshot(gameId, dataDir, creds, log = () => {}) {
   const version = creds.tag
-  if (!version)
-    throw new Error('分支缺少 tag')
+  if (!isSafeVersion(version))
+    throw new Error('分支缺少合法 tag')
 
   const chunkDir = path.join(dataDir, 'chunk')
   const snapshotPath = path.join(chunkDir, `${gameId}_${version}.json`)
-  const snapshotExists = fs.existsSync(snapshotPath)
-  let prevBuildId = null
-  let snapshotOk = false
-  if (snapshotExists) {
-    try {
-      prevBuildId = JSON.parse(fs.readFileSync(snapshotPath, 'utf-8'))?.data?.build_id ?? null
-      snapshotOk = true
-    }
-    catch { /* 快照损坏 → 重写 */ }
-  }
+  const previous = await readJsonCached(snapshotPath)
 
   log(`[${gameId}] 拉取 ${version} (${creds.branch ?? 'main'}) 的 getBuild 快照...`)
   const buildInfo = await apiCall('getBuild', {
@@ -620,25 +632,38 @@ async function ensureBuildSnapshot(gameId, dataDir, creds, log = () => {}) {
     password: creds.password,
   })
   const tag = buildInfo.data?.tag
-  if (tag && tag !== version)
+  if (tag !== version)
     throw new Error(`官方 getBuild 返回 ${tag}, 与分支 tag ${version} 不一致`)
   const buildId = buildInfo.data?.build_id ?? null
-  const changed = snapshotExists && (!snapshotOk || (!!prevBuildId && !!buildId && prevBuildId !== buildId))
-
-  fs.mkdirSync(chunkDir, { recursive: true })
-  if (!snapshotExists || changed)
-    fs.writeFileSync(snapshotPath, JSON.stringify(buildInfo), 'utf-8')
+  const changed = !previous || manifestFingerprint(previous) !== manifestFingerprint(buildInfo)
+  const snapshotChanged = !previous || snapshotFingerprint(previous) !== snapshotFingerprint(buildInfo)
 
   const listPath = path.join(dataDir, gameId, version, 'pkg_version')
-  const listMissing = !fs.existsSync(listPath)
+  const listMissing = !await fileExists(listPath)
   let fileList
   if (listMissing || changed) {
-    const downloaded = await downloadVersionLists(gameId, dataDir, version, buildInfo, log)
-    fileList = { version, files: downloaded.total }
-    log(`[${gameId}] ${version} 文件清单已下载: ${downloaded.total} 条 (${downloaded.lists} 个清单文件)`)
+    // 完整下载和校验后才发布清单及新快照；失败时下次刷新可重新尝试。
+    await fs.promises.mkdir(dataDir, { recursive: true })
+    const staged = await fs.promises.mkdtemp(path.join(dataDir, '.refresh-'))
+    try {
+      const downloaded = await downloadVersionLists(gameId, staged, version, buildInfo, log)
+      const stagedDir = path.join(staged, gameId, version)
+      const listDir = path.dirname(listPath)
+      await fs.promises.mkdir(listDir, { recursive: true })
+      for (const name of await fs.promises.readdir(stagedDir))
+        await fs.promises.rename(path.join(stagedDir, name), path.join(listDir, name))
+      await atomicWrite(snapshotPath, JSON.stringify(buildInfo))
+      fileList = { version, files: downloaded.total }
+      log(`[${gameId}] ${version} 文件清单已下载: ${downloaded.total} 条 (${downloaded.lists} 个清单文件)`)
+    }
+    finally {
+      await fs.promises.rm(staged, { recursive: true, force: true })
+    }
   }
   else {
     fileList = { version, existed: true }
+    if (snapshotChanged)
+      await atomicWrite(snapshotPath, JSON.stringify(buildInfo))
   }
 
   return { version, build_id: buildId, file_list: fileList, rebuilt: listMissing || changed }
@@ -646,15 +671,9 @@ async function ensureBuildSnapshot(gameId, dataDir, creds, log = () => {}) {
 
 // ---------- versions.json ----------
 
-function updateVersionsJson(dataDir, gameId, branch, packages = null) {
+async function updateVersionsJson(dataDir, gameId, branch, packages = null) {
   const p = path.join(dataDir, `${gameId}_versions.json`)
-  let data = {}
-  if (fs.existsSync(p)) {
-    try {
-      data = JSON.parse(fs.readFileSync(p, 'utf-8'))
-    }
-    catch { /* 重写 */ }
-  }
+  const data = structuredClone(await readJsonCached(p) ?? {})
   const ver = branch.tag
   const entry = data[ver] ?? {
     game: {}, voice: {}, update: {}, decompressed_path: null, chunk: null,
@@ -674,14 +693,26 @@ function updateVersionsJson(dataDir, gameId, branch, packages = null) {
     entry.decompressed_path = packages.decompressed_path ?? null
   }
   data[ver] = entry
-  fs.writeFileSync(p, JSON.stringify(data, null, 2), 'utf-8')
+  await atomicWrite(p, JSON.stringify(data, null, 2))
   return ver
 }
 
 // ---------- 主流程 ----------
 
+const refreshJobs = new Map()
+
 export async function refreshGame(gameId, dataDir, log = () => {}) {
-  const game = GAMES[gameId]
+  const key = path.resolve(dataDir, gameId)
+  if (refreshJobs.has(key))
+    return refreshJobs.get(key)
+  const job = refreshGameImpl(gameId, dataDir, log)
+  refreshJobs.set(key, job)
+  try { return await job }
+  finally { refreshJobs.delete(key) }
+}
+
+async function refreshGameImpl(gameId, dataDir, log) {
+  const game = Object.hasOwn(GAMES, gameId) && GAMES[gameId]
   if (!game)
     throw new Error(`未知游戏: ${gameId}`)
 
@@ -727,7 +758,7 @@ export async function refreshGame(gameId, dataDir, log = () => {}) {
         const tags = Object.keys(diffs).sort((a, b) => compareVersions(b, a))
         const payload = {
           game: gameId,
-          current_version: main?.tag ?? tags.at(-1) ?? '',
+          current_version: main?.tag ?? tags[0] ?? '',
           predownload_version: buildInfo.data?.tag ?? '',
           build_id: buildInfo.data?.build_id ?? '',
           generated_at: new Date().toISOString(),
@@ -735,9 +766,8 @@ export async function refreshGame(gameId, dataDir, log = () => {}) {
           diffs,
         }
         const out = path.join(dataDir, 'predownload', `${gameId}.json`)
-        fs.mkdirSync(path.dirname(out), { recursive: true })
-        fs.writeFileSync(out, JSON.stringify(payload), 'utf-8')
-        const s = tags.length ? diffs[tags.at(-1)].stats : null
+        await atomicWrite(out, JSON.stringify(payload))
+        const s = diffs[main?.tag]?.stats ?? diffs[tags[0]]?.stats ?? null
         result.predownload = {
           tag: payload.predownload_version,
           manifests: manifests.length,
@@ -762,7 +792,7 @@ export async function refreshGame(gameId, dataDir, log = () => {}) {
     try {
       const snap = await ensureBuildSnapshot(gameId, dataDir, pre, log)
       const fields = packagesToVersionFields(gamePackages?.pre_download, pre.tag)
-      updateVersionsJson(dataDir, gameId, pre, fields)
+      await updateVersionsJson(dataDir, gameId, pre, fields)
       result.predownload_version = {
         tag: pre.tag,
         build_id: snap.build_id,
@@ -790,7 +820,7 @@ export async function refreshGame(gameId, dataDir, log = () => {}) {
       const snap = await ensureBuildSnapshot(gameId, dataDir, main, log)
       result.file_list = snap.file_list
       const fields = packagesToVersionFields(gamePackages?.main, main.tag)
-      updateVersionsJson(dataDir, gameId, main, fields)
+      await updateVersionsJson(dataDir, gameId, main, fields)
       result.versions_updated = true
       if (fields)
         log(`[${gameId}] ${main.tag} 直链安装包已更新`)
@@ -804,7 +834,7 @@ export async function refreshGame(gameId, dataDir, log = () => {}) {
   // 4) USM 历史与版本数据一起刷新
   if (game.usm) {
     try {
-      result.usm_history = updateUsmHistory(gameId, dataDir, log)
+      result.usm_history = await updateUsmHistory(gameId, dataDir, log)
     }
     catch (err) {
       result.usm_history = { error: err.message }
@@ -818,11 +848,11 @@ export async function refreshGame(gameId, dataDir, log = () => {}) {
 // ---------- USM 文件历史更新 ----------
 
 /** 读取某版本 pkg_version 清单中的 USM 文件: { path: {md5, size} } */
-function readUsmFilesFromList(dataDir, gameId, version) {
+async function readUsmFilesFromList(dataDir, gameId, version) {
   const listPath = path.join(dataDir, gameId, version, 'pkg_version')
-  if (!fs.existsSync(listPath))
-    return null
-  const text = fs.readFileSync(listPath, 'utf-8')
+  let text
+  try { text = await fs.promises.readFile(listPath, 'utf-8') }
+  catch (err) { if (err.code === 'ENOENT') return null; throw err }
   const files = {}
   for (const line of text.split('\n')) {
     if (!line.includes('.usm'))
@@ -855,12 +885,12 @@ function compareVersions(a, b) {
  * 因此需要 base(基准版本 pkg_version 清单) + 差异 合成 —— 与下载功能同一套语义。
  * 基准版本优先取 payload.current_version，其次取 tags 中本地有清单的最新者。
  */
-function synthPredownloadList(dataDir, gameId, pre, log = () => {}) {
-  const tags = [pre.current_version, ...(pre.tags ?? [])].filter(Boolean)
+async function synthPredownloadList(dataDir, gameId, pre, log = () => {}) {
+  const tags = [pre.current_version, ...(pre.tags ?? [])].filter(t => isSafeVersion(t) && pre.diffs?.[t])
   let baseTag = null
   let base = null
   for (const t of tags) {
-    const list = readUsmFilesFromList(dataDir, gameId, t)
+    const list = await readUsmFilesFromList(dataDir, gameId, t)
     if (list) {
       baseTag = t
       base = list
@@ -926,16 +956,28 @@ function synthPredownloadList(dataDir, gameId, pre, log = () => {}) {
  *
  * @returns { {version, prev, added, deleted, changed, history_path} }
  */
-export function updateUsmHistory(gameId, dataDir, log = () => {}) {
+const historyJobs = new Map()
+
+export async function updateUsmHistory(gameId, dataDir, log = () => {}) {
+  const key = path.resolve(dataDir, gameId)
+  const previous = historyJobs.get(key)
+  const job = (previous ? previous.catch(() => {}) : Promise.resolve()).then(() => updateUsmHistoryImpl(gameId, dataDir, log))
+  historyJobs.set(key, job)
+  try { return await job }
+  finally { if (historyJobs.get(key) === job) historyJobs.delete(key) }
+}
+
+async function updateUsmHistoryImpl(gameId, dataDir, log) {
+  if (!Object.hasOwn(GAMES, gameId))
+    throw new Error('未知游戏')
   const gameDir = path.join(dataDir, gameId)
-  if (!fs.existsSync(gameDir))
+  if (!await fileExists(gameDir))
     throw new Error(`没有 ${gameId} 的版本目录`)
 
   // 已发布的版本目录 (按 semver 排序)
-  const versions = fs.readdirSync(gameDir).filter(v => {
-    const lp = path.join(gameDir, v, 'pkg_version')
-    return fs.existsSync(lp) && /^\d+\.\d+\.\d+$/.test(v)
-  }).sort(compareVersions)
+  const candidates = (await fs.promises.readdir(gameDir)).filter(isSafeVersion)
+  const present = await mapPool(candidates, 8, v => fileExists(path.join(gameDir, v, 'pkg_version')))
+  const versions = candidates.filter((_, i) => present[i]).sort(compareVersions)
 
   // 预下载版本优先：预下载只是临时的，正式版与其内容一致，
   // 所以只要本地有预下载数据、且它比最新已发布版本更新，就把「最新版本」当成预下载版本，
@@ -944,26 +986,26 @@ export function updateUsmHistory(gameId, dataDir, log = () => {}) {
   let prev = null
   let cur = null
   let old = null
-  const pre = loadPredownloadPayload(gameId, dataDir)
+  const pre = await loadPredownloadPayload(gameId, dataDir)
   const latest = versions.at(-1) ?? null
-  if (pre?.predownload_version && pre.predownload_version !== latest
+  if (isSafeVersion(pre?.predownload_version) && pre.predownload_version !== latest
     && (!latest || compareVersions(pre.predownload_version, latest) > 0)) {
     // 优先用预下载版本自己的完整清单 (刷新时已落盘), 缺失时才按差异推演
-    const realList = readUsmFilesFromList(dataDir, gameId, pre.predownload_version)
+    const realList = await readUsmFilesFromList(dataDir, gameId, pre.predownload_version)
     if (realList) {
       version = pre.predownload_version
       prev = latest
       cur = realList
-      old = readUsmFilesFromList(dataDir, gameId, prev)
+      old = prev ? await readUsmFilesFromList(dataDir, gameId, prev) : {}
       log(`[${gameId}] USM 历史: 对比 ${prev} → ${version} (预下载版本完整清单)`)
     }
     else {
-      const synth = latest ? synthPredownloadList(dataDir, gameId, pre, log) : null
+      const synth = latest ? await synthPredownloadList(dataDir, gameId, pre, log) : null
       if (synth) {
         version = pre.predownload_version
         prev = latest
         cur = synth.files
-        old = readUsmFilesFromList(dataDir, gameId, prev)
+        old = await readUsmFilesFromList(dataDir, gameId, prev)
         log(`[${gameId}] USM 历史: 对比 ${prev} → ${version} (预下载版本, 基准清单 ${synth.tag})`)
       }
     }
@@ -982,126 +1024,76 @@ export function updateUsmHistory(gameId, dataDir, log = () => {}) {
     else {
       log(`[${gameId}] USM 历史: 对比 ${prev} → ${version}`)
     }
-    cur = readUsmFilesFromList(dataDir, gameId, version)
+    cur = await readUsmFilesFromList(dataDir, gameId, version)
     if (!cur)
       throw new Error(`${version} 的 pkg_version 清单不存在`)
-    old = prev ? readUsmFilesFromList(dataDir, gameId, prev) : {}
+    old = prev ? await readUsmFilesFromList(dataDir, gameId, prev) : {}
   }
   if (!old)
     throw new Error(`${prev} 的 pkg_version 清单不存在`)
 
   const historyPath = path.join(dataDir, 'usm', `${gameId}_history.json`)
-  let history = {}
-  if (fs.existsSync(historyPath)) {
-    try {
-      history = JSON.parse(fs.readFileSync(historyPath, 'utf-8'))
-    }
-    catch {
-      log(`[${gameId}] 历史文件损坏, 重建`)
-    }
-  }
+  const history = structuredClone(await readJsonCached(historyPath) ?? {})
+  const oldRecords = new Map()
 
-  const added = []
-  const deleted = []
-  const changed = []
-
-  /**
-   * 追加版本记录到 history 条目 (幂等)
-   * - 同版本 AVAILABLE 记录已存在: md5/size 一致 → 'skipped'; 不一致 (官方重发构建) → 就地修正
-   * - 同版本仅有 DELETED 记录 (官方把文件加回来): 覆盖为 AVAILABLE
-   * @returns 'skipped' | 'added' | 'changed'
-   */
-  function recordAvailable(path, info) {
-    const filename = path.slice(path.lastIndexOf('/') + 1)
-    const rec = { version, state: 'AVAILABLE', md5: info.md5, size: info.size }
-    if (history[path]) {
-      const existing = history[path].versions.find(v => v.version === version && v.state === 'AVAILABLE')
-      if (existing) {
-        if (existing.md5 === info.md5 && existing.size === info.size)
-          return 'skipped'
-        existing.md5 = info.md5
-        existing.size = info.size
-        history[path].state = 'AVAILABLE'
-        return 'changed'
-      }
-      const deletedSame = history[path].versions.find(v => v.version === version && v.state === 'DELETED')
-      if (deletedSame) {
-        deletedSame.state = 'AVAILABLE'
-        deletedSame.md5 = info.md5
-        deletedSame.size = info.size
-        history[path].state = 'AVAILABLE'
-        return 'changed'
-      }
-      history[path].state = 'AVAILABLE'
-      history[path].versions.push(rec)
-      return 'changed'
-    }
-    history[path] = { filename, state: 'AVAILABLE', versions: [rec] }
-    return 'added'
-  }
-
-  // 1) 新增: 当前有、上版本无
-  for (const [path, info] of Object.entries(cur)) {
-    if (old[path])
-      continue
-    const r = recordAvailable(path, info)
-    if (r === 'skipped') continue
-    if (r === 'added')
-      added.push(path.slice(path.lastIndexOf('/') + 1))
+  // 同一个 tag 重发时，先撤销它的记录，再依照现在的清单重算。
+  // 历史上的其他版本保留，包括本地已经缺少清单的历史版本。
+  for (const [file, item] of Object.entries(history)) {
+    const previousRecord = item.versions.find(v => v.version === version)
+    if (previousRecord)
+      oldRecords.set(file, previousRecord)
+    item.versions = item.versions.filter(v => v.version !== version).sort((a, b) => compareVersions(a.version, b.version))
+    if (item.versions.length)
+      item.state = item.versions.at(-1).state
     else
-      changed.push(path.slice(path.lastIndexOf('/') + 1))
+      delete history[file]
   }
 
-  // 2) 修改: 两边都有但 md5 变
-  for (const [path, info] of Object.entries(cur)) {
-    if (!old[path] || old[path].md5 === info.md5)
+  function record(file, recordVersion, info) {
+    const item = history[file] ??= { filename: path.basename(file), state: 'AVAILABLE', versions: [] }
+    const rec = { version: recordVersion, state: info ? 'AVAILABLE' : 'DELETED', md5: info?.md5 ?? null, size: info?.size ?? null }
+    item.versions = item.versions.filter(v => v.version !== recordVersion)
+    item.versions.push(rec)
+    item.versions.sort((a, b) => compareVersions(a.version, b.version))
+    item.state = item.versions.at(-1).state
+    return rec
+  }
+
+  let added = 0, deleted = 0, changed = 0
+  for (const [file, info] of Object.entries(old)) {
+    if (!history[file] && prev)
+      record(file, prev, info)
+  }
+  for (const [file, info] of Object.entries(cur)) {
+    const before = old[file]
+    if (before && before.md5 === info.md5 && before.size === info.size && history[file]?.state === 'AVAILABLE')
       continue
-    const r = recordAvailable(path, info)
-    if (r !== 'skipped')
-      changed.push(path.slice(path.lastIndexOf('/') + 1))
-  }
-
-  // 3) 删除: 上版本有、当前无
-  for (const [path, info] of Object.entries(old)) {
-    if (cur[path])
+    const rec = record(file, version, info)
+    const previous = oldRecords.get(file)
+    if (previous?.state === rec.state && previous.md5 === rec.md5 && previous.size === rec.size)
       continue
-    const filename = path.slice(path.lastIndexOf('/') + 1)
-    const rec = { version, state: 'DELETED', md5: null, size: null }
-    if (history[path]) {
-      const same = history[path].versions.find(v => v.version === version)
-      if (same) {
-        // 幂等: 已有该版本记录; 若此前被记成 AVAILABLE (官方重发构建后删除), 就地修正
-        if (same.state === 'AVAILABLE') {
-          same.state = 'DELETED'
-          same.md5 = null
-          same.size = null
-          history[path].state = 'DELETED'
-          deleted.push(filename)
-        }
-        continue
-      }
-      history[path].state = 'DELETED'
-      history[path].versions.push(rec)
-      deleted.push(filename)
-    }
-    else {
-      // 上版本有但 history 无记录 (异常) — 先补上版本记录再标记删除
-      history[path] = {
-        filename,
-        state: 'DELETED',
-        versions: [
-          { version: prev, state: 'AVAILABLE', md5: info.md5, size: info.size },
-          rec,
-        ],
-      }
-      deleted.push(filename)
-    }
+    if (before || previous) changed++
+    else added++
   }
-
-  fs.mkdirSync(path.dirname(historyPath), { recursive: true })
-  fs.writeFileSync(historyPath, JSON.stringify(history, null, 2), 'utf-8')
-  log(`[${gameId}] USM 历史已更新: 新增 ${added.length}, 删除 ${deleted.length}, 修改 ${changed.length} → ${historyPath}`)
-  return { version, prev, added: added.length, deleted: deleted.length, changed: changed.length, history_path: historyPath }
+  for (const [file, info] of Object.entries(old)) {
+    if (cur[file])
+      continue
+    if (!history[file] && prev)
+      record(file, prev, info)
+    record(file, version, null)
+    if (oldRecords.get(file)?.state !== 'DELETED')
+      deleted++
+  }
+  // 该版本的新增文件在同版本重发后消失，或修改恢复为旧版本内容。
+  for (const [file, previous] of oldRecords) {
+    if (history[file]?.versions.some(v => v.version === version))
+      continue
+    if (!cur[file] && previous.state === 'AVAILABLE') deleted++
+    else if (cur[file]) changed++
+  }
+  await atomicWrite(historyPath, JSON.stringify(history, null, 2))
+  log(`[${gameId}] USM 历史已更新: 新增 ${added}, 删除 ${deleted}, 修改 ${changed}`)
+  return { version, prev, added, deleted, changed, history_path: historyPath }
 }
 
 // ---------- 预下载文件下载 (服务端重建, 按游戏内目录落盘) ----------
@@ -1118,213 +1110,171 @@ function findHpatchz() {  const candidates = [
   return null
 }
 
-async function applyHdiff(oldPath, patchPath, outPath, hpatchz) {
+async function applyHdiff(oldPath, patchPath, outPath, hpatchz, signal) {
   const { execFile } = await import('node:child_process')
   await new Promise((resolve, reject) => {
-    execFile(hpatchz, ['-f', oldPath, patchPath, outPath], { timeout: 600_000 }, (err) => {
-      if (err)
-        reject(new Error(`hpatchz 失败: ${err.message}`))
-      else
-        resolve()
+    execFile(hpatchz, ['-f', oldPath, patchPath, outPath], { timeout: 600_000, signal }, (err) => {
+      if (err) reject(new Error(`hpatchz 失败: ${err.message}`))
+      else resolve()
     })
   })
 }
 
-/**
- * 带磁盘缓存的 diff 切片提取: 同一个 diff bundle 通常装着多个文件的切片,
- * 逐文件各下一次整包是批量重建时最大的流量浪费。bundle 按 id 落盘
- * (bundleCache 目录随整批任务结束删除), 同批内同 id 只下一次。
- */
-async function sliceEntryCached(entry, bundleCacheDir, bundleFileMap) {
-  let cachedPath = bundleFileMap.get(entry.bundle_id)
-  if (!cachedPath || !fs.existsSync(cachedPath)) {
-    const url = joinUrl(entry.url_prefix, entry.bundle_id, entry.url_suffix)
-    const buf = await fetchBytes(url, { expectedSize: entry.bundle_size || undefined, expectedMd5: entry.bundle_md5 || undefined })
-    cachedPath = path.join(bundleCacheDir, `bundle_${String(entry.bundle_id).replace(/[^\w-]/g, '_')}.bin`)
-    fs.writeFileSync(cachedPath, buf)
-    bundleFileMap.set(entry.bundle_id, cachedPath)
+/** 每批任务独占 bundle 缓存，流式保存完整 bundle 后按偏移读取所需切片。 */
+async function sliceEntryCached(entry, bundleCacheDir, bundleFileMap, signal) {
+  const url = joinUrl(entry.url_prefix, entry.bundle_id, entry.url_suffix)
+  let cachedPath = bundleFileMap.get(url)
+  if (!cachedPath) {
+    cachedPath = path.join(bundleCacheDir, `bundle_${bundleFileMap.size}.bin`)
+    const response = await fetchCdn(url, {
+      headers: { 'User-Agent': UA },
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(300_000)]) : AbortSignal.timeout(300_000),
+    })
+    if (!response.ok)
+      throw new Error(`Bundle 下载失败: HTTP ${response.status}`)
+    try { await saveResponse(response, cachedPath, entry.bundle_size || undefined, entry.bundle_md5 || undefined, signal) }
+    catch (err) { await fs.promises.rm(cachedPath, { force: true }); throw err }
+    bundleFileMap.set(url, cachedPath)
   }
-  const buf = fs.readFileSync(cachedPath)
-  return buf.subarray(entry.bundle_offset, entry.bundle_offset + entry.bundle_length)
+  const { bundle_offset: offset, bundle_length: length } = entry
+  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) || length < 0)
+    throw new Error('Bundle 切片位置无效')
+  const fd = await fs.promises.open(cachedPath, 'r')
+  try {
+    if (offset + length > (await fd.stat()).size)
+      throw new Error('Bundle 切片超出文件大小')
+    const slice = Buffer.alloc(length)
+    let read = 0
+    while (read < length) {
+      signal?.throwIfAborted()
+      const { bytesRead } = await fd.read(slice, read, length - read, offset + read)
+      if (!bytesRead) throw new Error('Bundle 切片不完整')
+      read += bytesRead
+    }
+    return slice
+  }
+  finally { await fd.close() }
 }
 
-/**
- * 下载预下载文件并重建内容, 按游戏内目录保存到 outRoot/{game}/<file>。
- * files/dirs 为空时下载全部 added + modified;
- * kinds 可限定类型 ('added' / 'modified' / 'added,modified')。
- * files 与 dirs 同时给出时取并集。
- * modified 文件需要 gameDir (游戏安装目录) 中的原文件。
- */
-export async function downloadPredownloadFiles(gameId, dataDir, { files = null, dirs = null, kinds = null, tag = '', gameDir = null, outRoot = null, log = () => {}, signal = null, onProgress = null } = {}) {
-  const payloadPath = path.join(dataDir, 'predownload', `${gameId}.json`)
-  if (!fs.existsSync(payloadPath))
-    throw new Error(`${gameId} 没有预下载数据`)
-  const payload = JSON.parse(fs.readFileSync(payloadPath, 'utf-8'))
-
-  // 只取指定基准 tag 的 added/modified (与预下载页当前浏览的 tag 一致);
-  // 未指定时回退到最新基准 tag (与前端 sortedTags[0] 一致), 绝不跨 tag 合并覆盖。
+/** 下载预下载文件，并在通过校验后发布。 */
+export async function downloadPredownloadFiles(gameId, dataDir, { files = null, dirs = null, kinds = null, tag = '', buildId = '', gameDir = null, outRoot = null, log = () => {}, signal = null, onProgress = null } = {}) {
+  if (!Object.hasOwn(GAMES, gameId)) throw new Error('未知游戏')
+  signal?.throwIfAborted()
+  const payload = await loadPredownloadPayload(gameId, dataDir)
+  if (!payload) throw new Error(`${gameId} 没有预下载数据`)
+  if (buildId && payload.build_id !== buildId) throw new Error('预下载数据已刷新，请重新选择文件')
   const orderedTags = [...(payload.tags ?? [])].sort((a, b) => compareVersions(b, a))
-  const useTag = tag && payload.diffs?.[tag] ? tag : orderedTags[0]
-  const tagDiff = useTag ? payload.diffs?.[useTag] : null
-  if (!tagDiff?.entries)
-    throw new Error(`${gameId} 没有可用的预下载基准 tag 差异数据`)
+  if (tag && !orderedTags.includes(tag)) throw new Error(`预下载基准 tag 不存在: ${tag}`)
+  const useTag = tag || orderedTags[0]
+  const tagDiff = payload.diffs?.[useTag]
+  if (!tagDiff?.entries) throw new Error('没有可用的预下载基准 tag 差异数据')
   const wanted = new Map()
-  for (const e of tagDiff.entries.added ?? [])
-    wanted.set(e.file, { ...e, kind: 'added' })
-  for (const e of tagDiff.entries.modified ?? [])
-    wanted.set(e.file, { ...e, kind: 'modified' })
-  const fileSet = files ? new Set(files) : null
-  const dirPrefixes = dirs && dirs.length ? dirs.map(d => (d ? `${d}/` : '')) : null
-  const kindSet = kinds ? new Set(String(kinds).split(',').map(s => s.trim()).filter(Boolean)) : null
-  const hasFileFilter = fileSet || dirPrefixes
-  const targets = [...wanted.values()].filter((e) => {
-    if (kindSet && !kindSet.has(e.kind))
-      return false
-    if (fileSet && fileSet.has(e.file))
-      return true
-    if (dirPrefixes?.some(p => e.file.startsWith(p)))
-      return true
-    return !hasFileFilter
-  })
+  for (const e of tagDiff.entries.added ?? []) wanted.set(e.file, { ...e, kind: 'added' })
+  for (const e of tagDiff.entries.modified ?? []) wanted.set(e.file, { ...e, kind: 'modified' })
+  if ((files != null && (!Array.isArray(files) || !files.every(isSafeRelPath)))
+    || (dirs != null && (!Array.isArray(dirs) || !dirs.every(d => d === '' || isSafeRelPath(d)))))
+    throw new Error('下载文件或目录参数无效')
+  const fileSet = files?.length ? new Set(files) : null
+  const prefixes = dirs?.length ? dirs.map(d => d ? `${d}/` : '') : null
+  const kindSet = kinds ? new Set(String(kinds).split(',').map(s => s.trim())) : null
+  if (kindSet && [...kindSet].some(kind => !['added', 'modified'].includes(kind))) throw new Error('下载类型无效')
+  const targets = [...wanted.values()].filter(e => (!kindSet || kindSet.has(e.kind))
+    && ((!fileSet && !prefixes) || fileSet?.has(e.file) || prefixes?.some(p => e.file.startsWith(p))))
+  // 显式空数组是空选择，不触发全部下载。
+  if ((files != null || dirs != null) && !fileSet && !prefixes)
+    return { game: gameId, output_dir: '', ok: [], failed: [] }
 
-  const hpatchz = findHpatchz()
-  if (!hpatchz)
-    throw new Error('未找到 hpatchz (HDiffPatch), 请设置 HPATCHZ 环境变量或放置于 third_party/hpatchz.exe')
-
-  const root = path.resolve(outRoot ?? path.join(dataDir, '..', 'downloads'), gameId)
-  const bundleCache = path.join(root, '.bundle_cache')
-  fs.mkdirSync(bundleCache, { recursive: true })
-  // bundle_id -> 本地缓存路径 (本批任务内复用, 目录最终整体删除)
+  const base = path.resolve(outRoot ?? path.join(dataDir, '..', 'downloads'))
+  await fs.promises.mkdir(base, { recursive: true })
+  const root = path.join(base, gameId)
+  await fs.promises.mkdir(root, { recursive: true })
+  if ((await fs.promises.lstat(root)).isSymbolicLink() || !isWithin(await fs.promises.realpath(base), await fs.promises.realpath(root)))
+    throw new Error('下载目录超出允许范围')
+  const bundleCache = await fs.promises.mkdtemp(path.join(root, '.bundle_cache-'))
   const bundleFileMap = new Map()
-
-  // chunk 直下信息 (目标版本可用时优先; 不可用则为 null)
-  let chunkIndex = null
+  const ok = [], failed = []
   try {
-    chunkIndex = await ensureChunkIndex(gameId, dataDir, payload.predownload_version, log)
-  }
-  catch (err) {
-    log(`chunk 索引不可用, 将使用 diff 方式: ${err.message}`)
-  }
-  // 下载前缀在同一批目标里是常量, 提到循环外 (原来每个文件都重读+重解析一次快照)
-  const chunkUrlPrefix = chunkUrlPrefixOf(gameId, dataDir, payload.predownload_version)
-
-  const ok = []
-  const failed = []
-  let processed = 0
-
-  const total = targets.length
-  for (const entry of targets) {
-    if (signal?.aborted)
-      throw new Error('下载已取消')
-    processed++
-    let tmp = null
-    try {
-      const outPath = path.join(root, entry.file)
-      if (fs.existsSync(outPath) && fs.statSync(outPath).size === entry.size) {
-        ok.push({ file: entry.file, skipped: true })
-        onProgress?.({ processed, total, current: entry.file, kind: entry.kind, status: 'skipped' })
-        log(`[${processed}/${total}] 已存在: ${entry.file}`)
-        continue
-      }
-      onProgress?.({ processed, total, current: entry.file, kind: entry.kind, status: 'downloading' })
-      log(`[${processed}/${total}] ${entry.kind === 'added' ? '新增' : '修改'}: ${entry.file}`)
-
-      fs.mkdirSync(path.dirname(outPath), { recursive: true })
-
-      // 优先 chunk 直下 (与文件列表页相同, 无需本地客户端文件; 也不必下载 diff 切片)
-      const chunkEntry = chunkIndex?.[entry.file]
-      if (chunkEntry?.chunks?.length) {
-        try {
-          const info = {
-            file: entry.file,
-            size: chunkEntry.size,
-            md5: chunkEntry.md5,
-            url_prefix: chunkUrlPrefix,
-            url_suffix: '',
-            chunks: chunkEntry.chunks,
+    let chunkIndex = null
+    try { chunkIndex = await ensureChunkIndex(gameId, dataDir, payload.predownload_version, log) }
+    catch (err) { log(`chunk 索引不可用，将使用 diff 方式: ${err.message}`) }
+    const total = targets.length
+    for (const [index, entry] of targets.entries()) {
+      signal?.throwIfAborted()
+      const processed = index + 1
+      const report = (status, error) => onProgress?.({ processed, total, current: entry.file, kind: entry.kind, status, error })
+      let temp = null
+      try {
+        if (!Number.isSafeInteger(entry.size) || entry.size < 0 || !/^[a-f\d]{32}$/i.test(entry.md5 ?? ''))
+          throw new Error('目标文件大小或 MD5 缺失')
+        const outPath = await safeOutputPath(root, entry.file)
+        if (await fileMatches(outPath, entry.size, entry.md5, signal)) {
+          ok.push({ file: entry.file, skipped: true }); report('skipped'); continue
+        }
+        report('downloading')
+        const chunkEntry = chunkIndex && Object.hasOwn(chunkIndex, entry.file) ? chunkIndex[entry.file] : null
+        if (chunkEntry?.url_prefix && chunkEntry.size === entry.size && chunkEntry.md5?.toLowerCase() === entry.md5.toLowerCase()) {
+          try {
+            const size = await downloadChunkFile(chunkEntry, outPath, log, { signal })
+            ok.push({ file: entry.file, size, mode: 'chunk' }); report('success'); continue
           }
-          const buf = await downloadChunkFile(info, outPath, log)
-          ok.push({ file: entry.file, size: buf.length, mode: 'chunk' })
-          log(`  ✓ chunk 直下 ${buf.length} 字节`)
-          continue
+          catch (err) { signal?.throwIfAborted(); log(`chunk 直下失败，回退 diff: ${err.message}`) }
         }
-        catch (err) {
-          log(`  chunk 直下失败, 回退 diff: ${err.message}`)
-        }
-      }
-
-      // 仅当 chunk 直下不可用/失败时才取 diff 切片
-      // (切片需整包下载, 大包在 60s 超时内下不完, 放在最后可避免拖死可直下的文件)
-      const slice = await sliceEntryCached(entry, bundleCache, bundleFileMap)
-      tmp = path.join(bundleCache, `slice_${processed}_${Date.now()}.bin`)
-
-      if (entry.kind === 'added') {
-        // 新文件: 尝试 zstd 直解, 否则 hpatchz(空源)
-        if (slice.length >= 4 && slice[0] === 0x28 && slice[1] === 0xb5 && slice[2] === 0x2f && slice[3] === 0xfd) {
-          const data = await zstdDecompress(slice, entry.size)
-          if (md5(data) === entry.md5) {
-            fs.writeFileSync(outPath, data)
-            ok.push({ file: entry.file, size: data.length })
-            log(`  ✓ zstd 直解 ${data.length} 字节`)
-            continue
+        const slice = await sliceEntryCached(entry, bundleCache, bundleFileMap, signal)
+        temp = temporaryPath(outPath)
+        let direct = false
+        if (entry.kind === 'added' && slice.length >= 4 && slice.readUInt32LE(0) === 0xFD2FB528) {
+          try {
+            const bytes = await zstdDecompress(slice, entry.size)
+            if (bytes.length === entry.size && md5(bytes) === entry.md5.toLowerCase()) {
+              await fs.promises.writeFile(temp, bytes, { flag: 'wx' }); direct = true
+            }
           }
+          catch { /* 非直接 zstd 文件，交给补丁工具 */ }
         }
-        const empty = path.join(bundleCache, `empty_${processed}.bin`)
-        fs.writeFileSync(empty, Buffer.alloc(0))
-        fs.writeFileSync(tmp, slice)
-        await applyHdiff(empty, tmp, outPath, hpatchz)
-        const data = fs.readFileSync(outPath)
-        if (md5(data) !== entry.md5)
-          throw new Error(`输出 MD5 不匹配: ${md5(data)} != ${entry.md5}`)
-        ok.push({ file: entry.file, size: data.length })
-        log(`  ✓ hpatchz 重建 ${data.length} 字节`)
+        if (!direct) {
+          const hpatchz = findHpatchz()
+          if (!hpatchz) throw new Error('未找到 hpatchz (HDiffPatch)')
+          let original = path.join(bundleCache, 'empty.bin')
+          if (entry.kind === 'added') await fs.promises.writeFile(original, '')
+          else {
+            if (!gameDir || !isSafeRelPath(entry.original_file)) throw new Error('修改文件需要合法的游戏安装目录及原文件')
+            original = await existingFileWithin(gameDir, path.join(gameDir, entry.original_file))
+            if (!original || !await fileMatches(original, entry.original_size || undefined, entry.original_md5 || undefined, signal))
+              throw new Error(`原文件不存在或校验不匹配: ${entry.original_file}`)
+          }
+          const patch = path.join(bundleCache, `slice_${index}.bin`)
+          await fs.promises.writeFile(patch, slice)
+          try { await applyHdiff(original, patch, temp, hpatchz, signal) }
+          finally { await fs.promises.rm(patch, { force: true }) }
+        }
+        if (!await fileMatches(temp, entry.size, entry.md5, signal)) throw new Error('输出文件大小或 MD5 不匹配')
+        signal?.throwIfAborted()
+        await fs.promises.rename(temp, outPath)
+        ok.push({ file: entry.file, size: entry.size, mode: 'diff' }); report('success')
       }
-      else {
-        // 修改文件: 需要游戏目录中的原文件
-        if (!gameDir)
-          throw new Error('修改文件需要游戏安装目录 (game_dir)')
-        const original = path.join(gameDir, entry.original_file)
-        if (!fs.existsSync(original))
-          throw new Error(`原文件不存在: ${entry.original_file}`)
-        if (entry.original_size && fs.statSync(original).size !== entry.original_size)
-          throw new Error(`原文件大小不匹配: ${entry.original_file}`)
-        fs.writeFileSync(tmp, slice)
-        await applyHdiff(original, tmp, outPath, hpatchz)
-        const data = fs.readFileSync(outPath)
-        if (md5(data) !== entry.md5)
-          throw new Error(`输出 MD5 不匹配: ${md5(data)} != ${entry.md5}`)
-        ok.push({ file: entry.file, size: data.length })
-        log(`  ✓ 增量补丁应用 ${data.length} 字节`)
+      catch (err) {
+        signal?.throwIfAborted()
+        failed.push({ file: entry.file, error: err.message }); report('failed', err.message)
+        log(`[${processed}/${total}] ${entry.file}: ${err.message}`)
       }
+      finally { if (temp) await fs.promises.rm(temp, { force: true }) }
     }
-    catch (err) {
-      failed.push({ file: entry.file, error: err.message })
-      onProgress?.({ processed, total, current: entry.file, kind: entry.kind, status: 'failed', error: err.message })
-      log(`  ✗ ${entry.file}: ${err.message}`)
-    }
-    finally {
-      if (tmp)
-        fs.rmSync(tmp, { force: true })
-    }
+    return { game: gameId, output_dir: root, ok, failed }
   }
-
-  fs.rmSync(bundleCache, { recursive: true, force: true })
-  return { game: gameId, output_dir: root, ok, failed }
+  finally { await fs.promises.rm(bundleCache, { recursive: true, force: true }) }
 }
 
 // ---------- 预下载目录浏览 API (按需加载, 避免大响应) ----------
 
-function loadPredownloadPayload(gameId, dataDir) {
+async function loadPredownloadPayload(gameId, dataDir) {
   const p = path.join(dataDir, 'predownload', `${gameId}.json`)
-  if (!fs.existsSync(p))
-    return null
   // 单个 payload 实测 2.7MB (nap 2351 条), 而这个函数每次请求预下载相关接口
   // 都要走一遍; 走 mtime 缓存后首次解析后只剩一次 statSync。
   return readJsonCached(p)
 }
 
-export function predownloadSummary(gameId, dataDir) {
-  const payload = loadPredownloadPayload(gameId, dataDir)
+export async function predownloadSummary(gameId, dataDir) {
+  const payload = await loadPredownloadPayload(gameId, dataDir)
   if (!payload)
     return null
   const summary = {}
@@ -1345,9 +1295,9 @@ export function predownloadSummary(gameId, dataDir) {
 }
 
 /** 目录浏览: 返回指定目录的直接子项; q 非空时全局搜索 (限制条数) */
-export function predownloadDir(gameId, dataDir, tag, dir = '', q = '') {
-  const payload = loadPredownloadPayload(gameId, dataDir)
-  if (!payload || !payload.diffs?.[tag])
+export async function predownloadDir(gameId, dataDir, tag, dir = '', q = '') {
+  const payload = await loadPredownloadPayload(gameId, dataDir)
+  if (!payload || !payload.tags?.includes(tag) || !payload.diffs?.[tag])
     return null
   const dd = payload.diffs[tag]
   const entries = [
@@ -1405,149 +1355,131 @@ async function getBranchesCached(gameId) {
  * 确保目标版本的 chunk 索引存在 (getBuild → 解析全部 manifest → 索引文件)。
  * 索引: { file: { size, md5, chunks: [{id, offset, compressed_size, uncompressed_size, compressed_md5, uncompressed_md5}] } }
  */
-export async function ensureChunkIndex(gameId, dataDir, version, log = () => {}) {
-  const indexPath = path.join(dataDir, 'chunk', `${gameId}_${version}.index.json`)
-  if (fs.existsSync(indexPath)) {
-    // 索引可达 38MB+, 每次调用都 readFileSync + JSON.parse 实测阻塞事件循环 239ms,
-    // 而这条路径每点一次"Chunk 下载"就走一次。readJsonCached 按 mtime 缓存,
-    // 首次解析后只花一次 statSync。
-    const cached = readJsonCached(indexPath)
-    if (cached)
-      return cached
-    // 缓存返回 null = 文件损坏/不可读 → 落到下面重建
-  }
+const chunkIndexJobs = new Map()
 
-  // 已有 getBuild 快照则直接解析, 否则拉取
+export async function ensureChunkIndex(gameId, dataDir, version, log = () => {}) {
+  if (!Object.hasOwn(GAMES, gameId) || !isSafeVersion(version)) throw new Error('游戏或版本无效')
   const snapshotPath = path.join(dataDir, 'chunk', `${gameId}_${version}.json`)
-  let buildInfo
-  if (fs.existsSync(snapshotPath)) {
-    buildInfo = JSON.parse(fs.readFileSync(snapshotPath, 'utf-8'))
-  }
-  else {
+  if (chunkIndexJobs.has(snapshotPath)) return chunkIndexJobs.get(snapshotPath)
+  const job = buildChunkIndex(gameId, dataDir, version, snapshotPath, log)
+  chunkIndexJobs.set(snapshotPath, job)
+  try { return await job }
+  finally { chunkIndexJobs.delete(snapshotPath) }
+}
+
+async function buildChunkIndex(gameId, dataDir, version, snapshotPath, log) {
+  const indexPath = path.join(dataDir, 'chunk', `${gameId}_${version}.index.json`)
+  let buildInfo = await readJsonCached(snapshotPath)
+  if (!buildInfo) {
     const { main, pre_download: pre } = await getBranchesCached(gameId)
-    const creds = pre ?? main
-    if (!creds)
-      throw new Error('无构建凭据')
-    log(`[${gameId}] 拉取 ${version} 的 getBuild 快照...`)
-    buildInfo = await apiCall('getBuild', {
-      branch: creds.branch ?? 'main',
-      package_id: creds.package_id,
-      password: creds.password,
-    })
-    // 官方 getBuild 只给「当前」构建，没有按版本回溯的接口。若拿回来的 tag 与请求
-    // 版本不符，说明这个版本官方已不再提供 chunk 清单 —— 必须在这里停下，
-    // 否则会把「最新版的文件清单」写成 `${gameId}_${version}.index.json`，
-    // 让这个版本的索引从此永久错标。
-    const tag = buildInfo.data?.tag
-    if (tag && tag !== version)
-      throw new Error(`官方仅提供最新构建 (${tag})，无法取得 ${version} 的 chunk 清单`)
-    fs.mkdirSync(path.dirname(snapshotPath), { recursive: true })
-    fs.writeFileSync(snapshotPath, JSON.stringify(buildInfo), 'utf-8')
+    const creds = [pre, main].find(branch => branch?.tag === version)
+    if (!creds) throw new Error(`官方没有 ${version} 的构建凭据`)
+    buildInfo = await apiCall('getBuild', { branch: creds.branch ?? 'main', package_id: creds.package_id, password: creds.password })
+    if (buildInfo.data?.tag !== version) throw new Error('官方返回的构建版本不一致')
+    await atomicWrite(snapshotPath, JSON.stringify(buildInfo))
   }
+  if (buildInfo.data?.tag && buildInfo.data.tag !== version) throw new Error('本地构建快照版本不一致')
+  const fingerprint = snapshotFingerprint(buildInfo)
+  const cached = await readJsonCached(indexPath)
+  if (cached?.schema === 2 && cached.fingerprint === fingerprint && cached.files) return cached.files
 
   const manifests = buildInfo.data?.manifests ?? []
   log(`[${gameId}] 解析 ${manifests.length} 个 manifest 构建索引...`)
-  const parsed = await fetchAllManifests(buildInfo, 8)
-  const index = {}
-  for (let i = 0; i < parsed.length; i++) {
-    const ref = manifests[i]
-    const msg = ChunkManifestMsg.decode(parsed[i])
-    const man = ChunkManifestMsg.toObject(msg, DECODE_OPTS)
-    for (const f of man.chuncks ?? []) {
-      if (f.is_folder)
-        continue
-      index[f.file] = {
-        size: Number(f.size ?? 0),
-        md5: f.md5 ?? '',
-        chunks: (f.chunks ?? []).map(c => ({
-          id: c.id,
-          offset: Number(c.offset),
-          compressed_size: Number(c.compressed_size),
-          uncompressed_size: Number(c.uncompressed_size),
-          compressed_md5: c.compressed_md5 ?? '',
-          uncompressed_md5: c.uncompressed_md5 ?? '',
-        })),
-      }
-    }
-  }
-  fs.writeFileSync(indexPath, JSON.stringify(index), 'utf-8')
-  log(`[${gameId}] chunk 索引已生成: ${Object.keys(index).length} 个文件`)
-  return index
-}
-
-/** 从 getBuild 快照取 chunk 下载前缀 */
-function chunkUrlPrefixOf(gameId, dataDir, version) {
-  const snapshotPath = path.join(dataDir, 'chunk', `${gameId}_${version}.json`)
-  const buildInfo = readJsonCached(snapshotPath)
-  if (!buildInfo)
-    return ''
-  const ref = (buildInfo.data?.manifests ?? []).find(m => (m.chunk_download?.url_prefix ?? '').length > 0)
-  return ref?.chunk_download?.url_prefix ?? ''
-}
-
-/** 预下载单文件的 chunk 直下信息 (浏览器端与文件列表页相同的方式) */
-export async function predownloadChunkInfo(gameId, dataDir, file, log = () => {}) {
-  const payload = loadPredownloadPayload(gameId, dataDir)
-  if (!payload)
-    throw new Error(`${gameId} 没有预下载数据`)
-  const version = payload.predownload_version
-  const index = await ensureChunkIndex(gameId, dataDir, version, log)
-  const entry = index[file]
-  if (!entry)
-    return null
-
-  return {
-    file,
-    size: entry.size,
-    md5: entry.md5,
-    url_prefix: chunkUrlPrefixOf(gameId, dataDir, version),
-    url_suffix: '',
-    chunks: entry.chunks,
-  }
-}
-
-/** 按 chunk 索引下载单个文件 (校验每块大小/MD5, 输出 MD5)。
- *  skipWrite 时不在落盘, 直接返回内存中的 Buffer (组装 USM 传给转换时省一次写+读)。 */
-async function downloadChunkFile(chunkInfo, outPath, log, { skipWrite = false } = {}) {
-  const parts = []
-  await mapPool(chunkInfo.chunks, 8, async (c) => {
-    const url = joinUrl(chunkInfo.url_prefix, c.id, chunkInfo.url_suffix)
-    const raw = await fetchBytes(url, {
-      expectedSize: c.compressed_size || undefined,
-      expectedMd5: c.compressed_md5 || undefined,
-    })
-    const data = await zstdDecompress(raw, c.uncompressed_size)
-    if (c.uncompressed_md5 && md5(data) !== c.uncompressed_md5)
-      throw new Error(`chunk ${c.id} 解压 MD5 不匹配`)
-    parts.push({ offset: c.offset, data })
+  const files = Object.create(null)
+  await mapPool(manifests, 8, async (ref) => {
+    const raw = await fetchAndParseManifest(ref)
+    const man = ChunkManifestMsg.toObject(ChunkManifestMsg.decode(raw), DECODE_OPTS)
+    // 顺序冲突由 manifest 顺序决定，和旧实现一致。
+    return (man.chuncks ?? []).filter(f => !f.is_folder).map(f => [f.file, {
+      size: Number(f.size ?? 0), md5: f.md5 ?? '',
+      url_prefix: ref.chunk_download?.url_prefix ?? '', url_suffix: ref.chunk_download?.url_suffix ?? '',
+      chunks: (f.chunks ?? []).map(c => ({ id: c.id, offset: Number(c.offset), compressed_size: Number(c.compressed_size), uncompressed_size: Number(c.uncompressed_size), compressed_md5: c.compressed_md5 ?? '', uncompressed_md5: c.uncompressed_md5 ?? '' })),
+    }])
+  }).then(groups => {
+    for (const group of groups) for (const [file, entry] of group) files[file] = entry
   })
+  if (snapshotFingerprint(await readJsonCached(snapshotPath)) !== fingerprint)
+    throw new Error('构建快照已更新，请重新请求索引')
+  await atomicWrite(indexPath, JSON.stringify({ schema: 2, fingerprint, build_id: buildInfo.data?.build_id, files }))
+  log(`[${gameId}] chunk 索引已生成: ${Object.keys(files).length} 个文件`)
+  return files
+}
 
-  parts.sort((a, b) => a.offset - b.offset)
-  const end = parts.reduce((m, p) => Math.max(m, p.offset + p.data.length), 0)
-  if (end > chunkInfo.size)
-    throw new Error(`chunk 数据超出文件大小`)
-  const buf = Buffer.alloc(chunkInfo.size)
-  let cursor = 0
-  for (const p of parts) {
-    if (p.offset > cursor)
-      throw new Error(`chunk 空洞 @ ${cursor}`)
-    Buffer.from(p.data).copy(buf, p.offset)
-    cursor = Math.max(cursor, p.offset + p.data.length)
+/** 预下载单文件的 chunk 直下信息。 */
+export async function predownloadChunkInfo(gameId, dataDir, file, log = () => {}, { tag = '', buildId = '' } = {}) {
+  const payload = await loadPredownloadPayload(gameId, dataDir)
+  if (!payload) throw new Error(`${gameId} 没有预下载数据`)
+  if (buildId && payload.build_id !== buildId) throw new Error('预下载数据已刷新，请重新选择文件')
+  if (tag && !payload.tags?.includes(tag)) throw new Error('预下载基准 tag 不存在')
+  if (!isSafeRelPath(file)) throw new Error('文件路径无效')
+  const index = await ensureChunkIndex(gameId, dataDir, payload.predownload_version, log)
+  const entry = Object.hasOwn(index, file) ? index[file] : null
+  if (!entry?.url_prefix) return null
+  if (tag) {
+    const diff = payload.diffs[tag].entries
+    const expected = [...(diff.added ?? []), ...(diff.modified ?? [])].find(e => e.file === file)
+    if (!expected || expected.size !== entry.size || expected.md5?.toLowerCase() !== entry.md5?.toLowerCase()) return null
   }
-  if (chunkInfo.md5 && md5(buf) !== chunkInfo.md5)
-    throw new Error(`文件 MD5 不匹配: ${md5(buf)} != ${chunkInfo.md5}`)
-  if (!skipWrite)
-    fs.writeFileSync(outPath, buf)
-  return buf
+  return { file, ...entry }
+}
+
+/** 校验布局，按偏移写入临时文件或单个内存缓冲区，最终仅校验通过才发布。 */
+export async function downloadChunkFile(info, outPath, log, { skipWrite = false, signal } = {}) {
+  signal?.throwIfAborted()
+  if (!Number.isSafeInteger(info.size) || info.size < 0) throw new Error('文件大小无效')
+  const chunks = [...info.chunks].sort((a, b) => a.offset - b.offset)
+  let cursor = 0
+  for (const chunk of chunks) {
+    if (chunk.offset !== cursor || !Number.isSafeInteger(chunk.uncompressed_size) || chunk.uncompressed_size < 0)
+      throw new Error(`chunk 布局错误 @ ${cursor}`)
+    cursor += chunk.uncompressed_size
+  }
+  if (cursor !== info.size) throw new Error('chunk 数据大小与文件清单不一致')
+  const buf = skipWrite ? Buffer.alloc(info.size) : null
+  const temp = skipWrite ? null : temporaryPath(outPath)
+  let fd
+  try {
+    if (temp) fd = await fs.promises.open(temp, 'wx')
+    await mapPool(chunks, 8, async (c) => {
+      signal?.throwIfAborted()
+      const raw = await fetchBytes(joinUrl(info.url_prefix, c.id, info.url_suffix), { expectedSize: c.compressed_size || undefined, expectedMd5: c.compressed_md5 || undefined, signal })
+      const data = await zstdDecompress(raw, c.uncompressed_size)
+      if (data.length !== c.uncompressed_size || (c.uncompressed_md5 && md5(data) !== c.uncompressed_md5.toLowerCase()))
+        throw new Error(`chunk ${c.id} 解压大小或 MD5 不匹配`)
+      if (buf) data.copy(buf, c.offset)
+      else {
+        let written = 0
+        while (written < data.length) {
+          signal?.throwIfAborted()
+          const result = await fd.write(data, written, data.length - written, c.offset + written)
+          if (!result.bytesWritten) throw new Error('写入 chunk 不完整')
+          written += result.bytesWritten
+        }
+      }
+    })
+    if (fd) { await fd.close(); fd = null }
+    if (buf) {
+      if (info.md5 && md5(buf) !== info.md5.toLowerCase()) throw new Error('文件 MD5 不匹配')
+      return buf
+    }
+    if (!await fileMatches(temp, info.size, info.md5, signal)) throw new Error('文件大小或 MD5 不匹配')
+    signal?.throwIfAborted()
+    await fs.promises.rename(temp, outPath)
+    return info.size
+  }
+  finally {
+    if (fd) await fd.close()
+    if (temp) await fs.promises.rm(temp, { force: true })
+  }
 }
 
 // ---------- USM 探测与 MP4 转换 (浏览器 <video> 直接加载, 避开 fetch 大响应限制) ----------
 
 /** 下载前 512KB 探测 USM 视频格式 (加密文件用 key 逐 chunk 解密后再判断) */
 export async function detectUsmFormat(url, opts = {}) {
-  const res = await fetch(url, {
+  const res = await fetchCdn(url, {
     headers: { 'User-Agent': UA, Range: 'bytes=0-524287' },
-    signal: AbortSignal.timeout(30_000),
+    signal: opts.signal ? AbortSignal.any([opts.signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000),
   })
   if (!res.ok)
     throw new Error(`HTTP ${res.status}`)
@@ -1582,7 +1514,7 @@ export async function detectUsmBytes(usm, { game = '', file = '', dataDir = null
     return fmt
 
   // 原始探测失败 → 尝试 key 逐 chunk 解密
-  const key = resolveKeyEntry(findUsmKey(dataDir, game, file))
+  const key = resolveKeyEntry(await findUsmKey(dataDir, game, file))
   if (key.mode === 'mask') {
     const { mask1, mask2 } = makeVideoMask(BigInt(`0x${key.keyHex}`))
     const decrypted = videoChunks.map(c => decryptVideo(c.data, mask1, mask2))
@@ -1617,9 +1549,9 @@ async function importUsmDemux() {
 export async function usmToMp4(url, opts = {}) {
   const { log = () => {} } = opts
   log(`[usm] 下载 ${url}`)
-  const res = await fetch(url, {
+  const res = await fetchCdn(url, {
     headers: { 'User-Agent': UA },
-    signal: AbortSignal.timeout(300_000),
+    signal: opts.signal ? AbortSignal.any([opts.signal, AbortSignal.timeout(300_000)]) : AbortSignal.timeout(300_000),
   })
   if (!res.ok)
     throw new Error(`下载失败 HTTP ${res.status}`)
@@ -1679,7 +1611,8 @@ async function prepareVideoStream(usm, { game = '', file = '', dataDir = null, l
   log(`[usm] ${usm.length} 字节, 解析容器...`)
   const chunks = parseUsmChunks(usm)
   const videoChunks = chunks.filter(c => c.type === '@SFV' || c.type === 'EVID')
-  const key = resolveKeyEntry(findUsmKey(dataDir, game, file))
+  const rawKey = await findUsmKey(dataDir, game, file)
+  const key = resolveKeyEntry(rawKey)
 
   let parts
   if (key.mode === 'mask') {
@@ -1704,7 +1637,7 @@ async function prepareVideoStream(usm, { game = '', file = '', dataDir = null, l
     })
   }
   else {
-    if (!findUsmKey(dataDir, game, file)) {
+    if (!rawKey) {
       // 无 key 记录: 按明文兜底 (UI 层已限制无 key 不可播放)。
       // 注意 4.5 method2 文件前 0x40 字节也是明文 h264, 明文探测会被骗 —
       // 先查 VIDEO_HDRINFO nonce: 存在且非零 = method2 加密, 直接拒绝。
@@ -1789,11 +1722,11 @@ async function transcodeMpeg1ToMp4(mpegStream, audioWav = null, log = () => {}) 
   const tmpIn = path.join(os.tmpdir(), `hoyo-files_${stamp}.mpg`)
   const tmpOut = path.join(os.tmpdir(), `hoyo-files_${stamp}.mp4`)
   const tmpWav = audioWav ? path.join(os.tmpdir(), `hoyo-files_${stamp}.wav`) : null
-  fs.writeFileSync(tmpIn, mpegStream)
-  if (audioWav && tmpWav)
-    fs.writeFileSync(tmpWav, audioWav)
-  log(`[usm] MPEG1 → MP4 转码 (ffmpeg${audioWav ? ' + AAC 音轨' : ''})...`)
   try {
+    await fs.promises.writeFile(tmpIn, mpegStream)
+    if (audioWav && tmpWav)
+      await fs.promises.writeFile(tmpWav, audioWav)
+    log(`[usm] MPEG1 → MP4 转码 (ffmpeg${audioWav ? ' + AAC 音轨' : ''})...`)
     await new Promise((resolve, reject) => {
       const args = ['-y', '-i', tmpIn]
       if (tmpWav)
@@ -1816,15 +1749,15 @@ async function transcodeMpeg1ToMp4(mpegStream, audioWav = null, log = () => {}) 
           reject(new Error(`ffmpeg 转码失败 (exit ${code}): ${errText.slice(-300)}`))
       })
     })
-    const out = fs.readFileSync(tmpOut)
+    const out = await fs.promises.readFile(tmpOut)
     log(`[usm] 转码完成: ${out.length} 字节`)
-    return new Uint8Array(out)
+    return out
   }
   finally {
-    try { fs.unlinkSync(tmpIn) } catch { /* 忽略 */ }
-    try { fs.unlinkSync(tmpOut) } catch { /* 忽略 */ }
+    await fs.promises.rm(tmpIn, { force: true })
+    await fs.promises.rm(tmpOut, { force: true })
     if (tmpWav)
-      try { fs.unlinkSync(tmpWav) } catch { /* 忽略 */ }
+      await fs.promises.rm(tmpWav, { force: true })
   }
 }
 
@@ -1965,13 +1898,13 @@ async function decodeAudioWav(chunks, { game = '', file = '', dataDir = null, ch
   const first = audioChunks[0].data
   const isHca = first.length > 4 && (first[0] & 0x7f) === 0x48 && (first[1] & 0x7f) === 0x43
   if (isHca) {
-    const key = resolveKeyEntry(findUsmKey(dataDir, game, file))
+    const key = resolveKeyEntry(await findUsmKey(dataDir, game, file))
     const audioKey = resolveHcaAudioKey(key)
     if (!audioKey)
       throw new Error(`HCA 文件缺少音频 audioKey (keys.json 条目需含 audio 字段)`)
     return await decodeHcaWavInNode(concatBytes(audioChunks.map(c => c.data)), audioKey, log)
   }
-  const key = resolveKeyEntry(findUsmKey(dataDir, game, file))
+  const key = resolveKeyEntry(await findUsmKey(dataDir, game, file))
   const { decodeAdx } = await import(pathToFileURL(path.join(__dirname, '../src/utils/adx_decoder.ts')).href)
   const mask = key.mode === 'mask' ? makeAudioMask(BigInt(`0x${key.keyHex}`)) : null
   const parts = audioChunks.map(c => mask ? decryptAudio(c.data, mask) : c.data)
@@ -2064,7 +1997,7 @@ async function muxVp9WithFfmpeg(videoParts, audio, container, { log = () => {}, 
     // 分段也免去解密流的 concat
     const args = ['-y', '-f', 'ivf', '-i', 'pipe:0']
     for (let index = 0; index < tracks.length; index++) {
-      fs.writeFileSync(wavPaths[index], Buffer.from(tracks[index].wav))
+      await fs.promises.writeFile(wavPaths[index], tracks[index].wav)
       args.push('-i', wavPaths[index])
     }
     args.push('-map', '0:v:0')
@@ -2087,18 +2020,18 @@ async function muxVp9WithFfmpeg(videoParts, audio, container, { log = () => {}, 
     }
     args.push(outputPath)
     await runFfmpegWithInput(args, parts, log)
-    return new Uint8Array(fs.readFileSync(outputPath))
+    return await fs.promises.readFile(outputPath)
   }
   finally {
     for (const filePath of [...wavPaths, outputPath]) {
-      try { fs.unlinkSync(filePath) } catch {}
+      await fs.promises.rm(filePath, { force: true })
     }
   }
 }
 
 export async function usmBytesToWebm(usm, { game = '', file = '', dataDir = null, chIndex = null, includeAudio = true, log = () => {} } = {}) {
   const { format, streamParts, chunks } = await prepareVideoStream(usm, { game, file, dataDir, log })
-  const keyMode = resolveKeyEntry(findUsmKey(dataDir, game, file)).mode
+  const keyMode = resolveKeyEntry(await findUsmKey(dataDir, game, file)).mode
   // 67_test 的历史回退源是旧 mask VP9；与 7.1 AES VP9 共用同一条服务器解密播放路径。
   // 崩铁 2.3 之前的 LOOP 系列是**未加密** VP9/IVF（key 库全 0 约定值），此前被这条
   // gate 挡掉，只能退回浏览器 WASM 流式；而 WASM 的 IVF→WebM 封装对明文输入会照跑
@@ -2231,10 +2164,10 @@ async function remuxMkvAudio(parts, audioCodec, log = () => {}) {
     args.push('-map_metadata', '0', '-f', 'matroska', outputPath)
     log(`[usm] 音轨转封 ${audioCodec.toUpperCase()}...`)
     await runFfmpegWithInput(args, parts, log)
-    return [new Uint8Array(fs.readFileSync(outputPath))]
+    return [await fs.promises.readFile(outputPath)]
   }
   finally {
-    try { fs.unlinkSync(outputPath) } catch {}
+    await fs.promises.rm(outputPath, { force: true })
   }
 }
 
@@ -2246,7 +2179,7 @@ async function loadHcaGlue() {
     return _hcaGlue
   const dir = path.join(__dirname, '../src/assets/usm/')
   const glue = await import(pathToFileURL(path.join(dir, 'usm_decoder.js')).href)
-  glue.initSync({ module: new Uint8Array(fs.readFileSync(path.join(dir, 'usm_decoder_bg.wasm'))) })
+  glue.initSync({ module: await fs.promises.readFile(path.join(dir, 'usm_decoder_bg.wasm')) })
   _hcaGlue = glue
   return glue
 }
@@ -2303,19 +2236,47 @@ function concatBytes(parts) {
 }
 
 const jsonCache = new Map()
+const jsonReads = new Map()
+const JSON_CACHE_MAX_BYTES = 128 * 1024 * 1024
+const JSON_CACHE_MAX_ENTRIES = 32
+let jsonCacheBytes = 0
 
 /** 读 JSON（按 mtime 缓存，避免每次请求都重复解析同一个大文件） */
-export function readJsonCached(file) {
+export async function readJsonCached(file) {
+  if (jsonReads.has(file))
+    return jsonReads.get(file)
+  const job = readJsonCachedImpl(file)
+  jsonReads.set(file, job)
+  try { return await job }
+  finally { jsonReads.delete(file) }
+}
+
+async function readJsonCachedImpl(file) {
   try {
-    const mtimeMs = fs.statSync(file).mtimeMs
+    const { mtimeMs, size, ctimeMs, ino, dev } = await fs.promises.stat(file)
     const hit = jsonCache.get(file)
-    if (hit && hit.mtimeMs === mtimeMs)
+    if (hit && hit.mtimeMs === mtimeMs && hit.ctimeMs === ctimeMs && hit.size === size && hit.ino === ino && hit.dev === dev) {
+      jsonCache.delete(file)
+      jsonCache.set(file, hit)
       return hit.data
-    const data = JSON.parse(fs.readFileSync(file, 'utf-8'))
-    jsonCache.set(file, { mtimeMs, data })
+    }
+    const data = await parseJsonFile(file, size)
+    jsonCacheBytes -= jsonCache.get(file)?.size ?? 0
+    jsonCache.delete(file)
+    if (size <= JSON_CACHE_MAX_BYTES) {
+      jsonCache.set(file, { mtimeMs, ctimeMs, size, ino, dev, data })
+      jsonCacheBytes += size
+      while (jsonCacheBytes > JSON_CACHE_MAX_BYTES || jsonCache.size > JSON_CACHE_MAX_ENTRIES) {
+        const oldest = jsonCache.keys().next().value
+        jsonCacheBytes -= jsonCache.get(oldest).size
+        jsonCache.delete(oldest)
+      }
+    }
     return data
   }
   catch {
+    jsonCacheBytes -= jsonCache.get(file)?.size ?? 0
+    jsonCache.delete(file)
     return null
   }
 }
@@ -2326,10 +2287,10 @@ export function readJsonCached(file) {
  * 绝区零存在同名但内容不同的视频（Transfer/HollowLoading/* 与 Yorozuya/* 等），
  * 官方给它们配了**不同**的 key，而 keys.json 只能按文件名存一把 —— 靠本表区分。
  */
-function loadUsmPathKeys(dataDir, game) {
+async function loadUsmPathKeys(dataDir, game) {
   if (!dataDir || !game)
     return null
-  const j = readJsonCached(path.join(dataDir, 'usm', `${game}_keys_by_path.json`))
+  const j = await readJsonCached(path.join(dataDir, 'usm', `${game}_keys_by_path.json`))
   if (!j || typeof j !== 'object')
     return null
   const map = (j.keys && typeof j.keys === 'object') ? j.keys : j
@@ -2355,18 +2316,18 @@ function matchPathKey(entries, file) {
  * 顺序: 路径覆盖表(精确到目录) → {game}_keys.json(纯文件名)。
  * 同名不同内容的视频必须靠路径命中，否则会拿到另一个同名文件的 key。
  */
-function findUsmKey(dataDir, game, file) {
+async function findUsmKey(dataDir, game, file) {
   if (!dataDir || !game || !file)
     return ''
   try {
-    const pathKeys = loadUsmPathKeys(dataDir, game)
+    const pathKeys = await loadUsmPathKeys(dataDir, game)
     if (pathKeys) {
       const hit = matchPathKey(pathKeys, file)
       if (hit !== undefined)
         return hit
     }
     const base = path.basename(String(file).replace(/\\/g, '/')).replace(/\.usm$/i, '')
-    const keys = readJsonCached(path.join(dataDir, 'usm', `${game}_keys.json`))
+    const keys = await readJsonCached(path.join(dataDir, 'usm', `${game}_keys.json`))
     return (keys && keys[base]) ?? ''
   }
   catch {
@@ -2378,13 +2339,14 @@ function findUsmKey(dataDir, game, file) {
  * 从 chunk CDN 组装 USM 文件 (直链失效/过期时的回退路径)。
  * version 留空时自动取该游戏本地最新版本。
  */
-export async function assembleUsmFromChunks(gameId, file, { version = '', dataDir = null, log = () => {} } = {}) {
-  if (!dataDir || !gameId || !file)
+export async function assembleUsmFromChunks(gameId, file, { version = '', dataDir = null, log = () => {}, signal } = {}) {
+  signal?.throwIfAborted()
+  if (!dataDir || !Object.hasOwn(GAMES, gameId) || !isSafeRelPath(file))
     throw new Error('缺少 game/file 参数')
   if (!version) {
     const versionsPath = path.join(dataDir, `${gameId}_versions.json`)
-    if (fs.existsSync(versionsPath)) {
-      const versions = readJsonCached(versionsPath)
+    if (await fileExists(versionsPath)) {
+      const versions = await readJsonCached(versionsPath)
       // 裸 sort() 是字典序, 会把 '1.9.0' 排在 '1.10.0' 之后而选错版本
       version = Object.keys(versions ?? {}).sort(compareVersions).at(-1) ?? ''
     }
@@ -2392,30 +2354,23 @@ export async function assembleUsmFromChunks(gameId, file, { version = '', dataDi
   if (!version)
     throw new Error('无可用版本')
   const index = await ensureChunkIndex(gameId, dataDir, version, log)
-  const entry = index[file]
+  const entry = Object.hasOwn(index, file) ? index[file] : null
   if (!entry)
     throw new Error(`文件不在 ${version} 的 chunk 清单中（该文件可能已从该版本 CDN 下架，且本地游戏目录未找到）`)
-  const chunkInfo = {
-    file,
-    size: entry.size,
-    md5: entry.md5,
-    url_prefix: chunkUrlPrefixOf(gameId, dataDir, version),
-    url_suffix: '',
-    chunks: entry.chunks,
-  }
+  const chunkInfo = entry
   if (!chunkInfo.url_prefix)
     throw new Error(`版本 ${version} 缺少 chunk 下载前缀`)
   // chunk 数据在 downloadChunkFile 内存里已经拼好, 不再落临时文件再读回
-  const buf = await downloadChunkFile(chunkInfo, '', log, { skipWrite: true })
+  const buf = await downloadChunkFile(chunkInfo, '', log, { skipWrite: true, signal })
   log(`[usm] chunk 组装完成: ${file} (${buf.length} 字节)`)
   return buf
 }
 
-export function gameStatus(dataDir) {
+export async function gameStatus(dataDir) {
   const status = {}
   for (const [id, game] of Object.entries(GAMES)) {
     const item = { name: game.name, versions: 0, latest_version: null, predownload: null }
-    const versions = readJsonCached(path.join(dataDir, `${id}_versions.json`))
+    const versions = await readJsonCached(path.join(dataDir, `${id}_versions.json`))
     if (versions) {
       try {
         const keys = Object.keys(versions)
@@ -2427,7 +2382,7 @@ export function gameStatus(dataDir) {
     }
     // /api/games 是前端常调的接口, predownload payload 有 2.7MB,
     // 走 loadPredownloadPayload 的 mtime 缓存而不是每次重新解析
-    const pre = loadPredownloadPayload(id, dataDir)
+    const pre = await loadPredownloadPayload(id, dataDir)
     if (pre) {
       item.predownload = {
         version: pre.predownload_version ?? null,

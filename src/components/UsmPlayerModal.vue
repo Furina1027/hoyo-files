@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import type { ChunkManifest, ParsedChunk } from '@/types'
+import type { ParsedFile } from '@/types'
 import type { UsmKeyEntry } from '@/utils/usm_demux'
+import { fetchChunkInfo } from '@/api/files'
 import { API_BASE, AUDIO_LANG_LABELS, GameList } from '@/constants/core'
 import { useSettings } from '@/store/settings'
 import { decodeAdx, extractAdxFromChunks } from '@/utils/adx_decoder'
-import { downloadChunks } from '@/utils/chunk'
+import { chunkUrl, downloadChunks } from '@/utils/chunk'
 import { fetchAndParseManifest } from '@/utils/manifest'
 import { decodeHcaToWav, getUsmStreamDecoder, parseWavPcm } from '@/utils/usm'
 import { parseUsmChunks } from '@/utils/usm_demux'
@@ -691,11 +692,9 @@ async function probeVideoFormat(signal: AbortSignal): Promise<'vp9' | 'h264' | '
 }
 
 async function fetchFirstChunk(signal: AbortSignal): Promise<Uint8Array | null> {
-  const res = await fetch(`${API_BASE}/chunk/${props.gameId}_${props.bestChunkVersion}.json`, { signal })
-  if (!res.ok)
+  if (!props.bestChunkVersion)
     return null
-  const json = await res.json()
-  const manifests: ChunkManifest[] = json.data?.manifests ?? []
+  const { manifests } = await fetchChunkInfo(props.gameId, props.bestChunkVersion, signal)
   // 游戏文件基本都在 matching_field === 'game' 的 manifest 里, 排到最前,
   // 避免串行扫描时把上百个无关 manifest 全部拉一遍 (排序稳定, 保序)
   manifests.sort((a, b) => (a.matching_field === 'game' ? 0 : 1) - (b.matching_field === 'game' ? 0 : 1))
@@ -703,26 +702,24 @@ async function fetchFirstChunk(signal: AbortSignal): Promise<Uint8Array | null> 
     if (signal.aborted)
       return null
     const cacheKey = `${props.gameId}_${props.bestChunkVersion}_${m.manifest.id}`
-    const url = `${m.manifest_download.url_prefix}/${m.manifest.id}`
+    const url = chunkUrl(m.manifest_download.url_prefix, m.manifest.id, m.manifest_download.url_suffix)
     let parsed
     try {
-      parsed = await fetchAndParseManifest(url, cacheKey, Number(m.manifest.uncompressed_size), signal)
+      parsed = await fetchAndParseManifest(url, cacheKey, Number(m.manifest.uncompressed_size), signal, m.manifest.checksum)
     }
     catch {
       continue
     }
     const match = parsed.files.find(f => f.path === props.filePath)
     if (match && match.chunks.length) {
-      const c = match.chunks[0]
-      const r = await fetch(`${m.chunk_download.url_prefix}/${c.id}`, { signal })
-      if (!r.ok)
+      const first = match.chunks.find(c => c.offset === 0)
+      if (!first)
         return null
-      const compressed = new Uint8Array(await r.arrayBuffer())
-      // chunk 是 zstd 压缩的, 先解压再探测
-      const { ZSTDDecoder } = await import('zstddec')
-      const dec = new ZSTDDecoder()
-      await dec.init()
-      return dec.decode(compressed, Number(c.uncompressedSize))
+      let bytes: Uint8Array | null = null
+      await downloadChunks([first], m.chunk_download.url_prefix, signal, (data) => {
+        bytes = data
+      }, { urlSuffix: m.chunk_download.url_suffix })
+      return bytes
     }
   }
   return null
@@ -1115,25 +1112,22 @@ async function streamChunks(
   sbQueue: ReturnType<typeof makeSourceBufferQueue>,
   signal: AbortSignal,
 ) {
-  const res = await fetch(`${API_BASE}/chunk/${props.gameId}_${chunkVersion}.json`, { signal })
-  if (!res.ok)
-    throw new Error(`Chunk 列表获取失败：HTTP ${res.status}`)
-  const json = await res.json()
-  const manifests: ChunkManifest[] = json.data?.manifests ?? []
+  const { manifests } = await fetchChunkInfo(props.gameId, chunkVersion, signal)
   // 同 fetchFirstChunk: 'game' 分类优先, 大幅缩短 chunk 回退路径的命中时间
   manifests.sort((a, b) => (a.matching_field === 'game' ? 0 : 1) - (b.matching_field === 'game' ? 0 : 1))
 
   let chunkUrlPrefix = ''
-  let foundFile: { chunks: ParsedChunk[] } | null = null
+  let chunkUrlSuffix = ''
+  let foundFile: ParsedFile | null = null
 
   for (const m of manifests) {
     if (signal.aborted)
       return
     const cacheKey = `${props.gameId}_${chunkVersion}_${m.manifest.id}`
-    const url = `${m.manifest_download.url_prefix}/${m.manifest.id}`
+    const url = chunkUrl(m.manifest_download.url_prefix, m.manifest.id, m.manifest_download.url_suffix)
     let parsed
     try {
-      parsed = await fetchAndParseManifest(url, cacheKey, Number(m.manifest.uncompressed_size), signal)
+      parsed = await fetchAndParseManifest(url, cacheKey, Number(m.manifest.uncompressed_size), signal, m.manifest.checksum)
     }
     catch (e) {
       if ((e as Error).name === 'AbortError' || e instanceof TypeError)
@@ -1144,6 +1138,7 @@ async function streamChunks(
     if (match) {
       foundFile = match
       chunkUrlPrefix = m.chunk_download.url_prefix
+      chunkUrlSuffix = m.chunk_download.url_suffix
       break
     }
   }
@@ -1168,7 +1163,7 @@ async function streamChunks(
     progressLabel.value = `Chunk ${i + 1} / ${total}`
 
     await sbQueue.waitForCapacity(signal)
-  })
+  }, { size: foundFile.size, checksum: foundFile.checksum, urlSuffix: chunkUrlSuffix })
 }
 
 function formatBytes(bytes: number): string {

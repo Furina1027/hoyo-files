@@ -16,10 +16,14 @@
 
 /** 给无符号整数写可变长编码 (EBML vint) */
 function vintSize(v: number): number {
-  if (v < 0x80) return 1
-  if (v < 0x4000) return 2
-  if (v < 0x200000) return 3
-  if (v < 0x10000000) return 4
+  if (v < 0x80)
+    return 1
+  if (v < 0x4000)
+    return 2
+  if (v < 0x200000)
+    return 3
+  if (v < 0x10000000)
+    return 4
   return 5
 }
 
@@ -28,7 +32,7 @@ function writeVint(v: number, size?: number): Uint8Array {
   const out = new Uint8Array(len)
   let x = v
   for (let i = len - 1; i >= 0; i--) {
-    out[i] = x & 0xff
+    out[i] = x & 0xFF
     x = Math.floor(x / 256)
   }
   // 首个字节的标记位: 1B→0x80, 2B→0x40, 3B→0x20, 4B→0x10
@@ -39,10 +43,10 @@ function writeVint(v: number, size?: number): Uint8Array {
 /** EBML 元素: id + vint size + payload */
 function ebml(id: number, payload: Uint8Array): Uint8Array {
   const idBytes = new Uint8Array(4)
-  idBytes[3] = id & 0xff
-  idBytes[2] = (id >> 8) & 0xff
-  idBytes[1] = (id >> 16) & 0xff
-  idBytes[0] = (id >> 24) & 0xff
+  idBytes[3] = id & 0xFF
+  idBytes[2] = (id >> 8) & 0xFF
+  idBytes[1] = (id >> 16) & 0xFF
+  idBytes[0] = (id >> 24) & 0xFF
   // 去掉前导 0
   let start = 0
   while (start < 3 && idBytes[start] === 0)
@@ -99,9 +103,11 @@ function simpleBlock(track: number, timecodeMs: number, isKeyframe: boolean, pay
 // ---------- 主入口 ----------
 
 export interface MkvVideoInfo {
-  /** 每帧一个 access unit, Annex-B 格式 (含 start code, 内部转 AVCC); VP9: 原始 VP9 帧。
+  /**
+   * 每帧一个 access unit, Annex-B 格式 (含 start code, 内部转 AVCC); VP9: 原始 VP9 帧。
    *  与 framesNals 二选一: 已有切好的 NAL 组时直接给 framesNals, 省掉
-   *  「拼 start code → muxer 里再扫描拆掉」的两遍全帧处理。 */
+   *  「拼 start code → muxer 里再扫描拆掉」的两遍全帧处理。
+   */
   frames: Uint8Array[]
   /** (可选) 每帧的 NAL 组 (不含 start code)。提供时忽略 frames 的 Annex-B 扫描。 */
   framesNals?: Uint8Array[][]
@@ -143,33 +149,35 @@ export function muxMkv(video: MkvVideoInfo, audio: MkvAudioInfo | null): Uint8Ar
   // ---- Tracks ----
   const videoTrack = (() => {
     const entries: Uint8Array[] = [
-      ebmlUint(0xD7, 1),       // TrackNumber
-      ebmlUint(0x73C5, 1),     // TrackUID
-      ebmlUint(0x83, 1),       // TrackType = video
+      ebmlUint(0xD7, 1), // TrackNumber
+      ebmlUint(0x73C5, 1), // TrackUID
+      ebmlUint(0x83, 1), // TrackType = video
       ebmlStr(0x86, video.codec === 'h264' ? 'V_MPEG4/ISO/AVC' : 'V_VP9'), // CodecID
       ebml(0x63A2, codecPrivate), // CodecPrivate
       ebml(0xE0, concat([
-        ebmlUint(0xB0, width),     // PixelWidth
-        ebmlUint(0xBA, height),    // PixelHeight
+        ebmlUint(0xB0, width), // PixelWidth
+        ebmlUint(0xBA, height), // PixelHeight
       ])), // Video
     ]
     return ebml(0xAE, concat(entries)) // TrackEntry
   })()
 
-  const audioTrack = audio ? (() => {
-    const entries: Uint8Array[] = [
-      ebmlUint(0xD7, 2),       // TrackNumber
-      ebmlUint(0x73C5, 2),     // TrackUID
-      ebmlUint(0x83, 2),       // TrackType = audio
-      ebmlStr(0x86, 'A_PCM/INT/LIT'), // CodecID: 16-bit LE 交错 PCM
-      ebml(0xE1, concat([
-        ebmlFloat(0xB5, audio.sampleRate), // SamplingFrequency
-        ebmlUint(0x9F, audio.channels),    // Channels
-        ebmlUint(0x6264, 16),              // BitDepth
-      ])), // Audio
-    ]
-    return ebml(0xAE, concat(entries))
-  })() : null
+  const audioTrack = audio
+    ? (() => {
+        const entries: Uint8Array[] = [
+          ebmlUint(0xD7, 2), // TrackNumber
+          ebmlUint(0x73C5, 2), // TrackUID
+          ebmlUint(0x83, 2), // TrackType = audio
+          ebmlStr(0x86, 'A_PCM/INT/LIT'), // CodecID: 16-bit LE 交错 PCM
+          ebml(0xE1, concat([
+            ebmlFloat(0xB5, audio.sampleRate), // SamplingFrequency
+            ebmlUint(0x9F, audio.channels), // Channels
+            ebmlUint(0x6264, 16), // BitDepth
+          ])), // Audio
+        ]
+        return ebml(0xAE, concat(entries))
+      })()
+    : null
 
   const tracks = ebml(0x1654AE6B, concat(audio && audioTrack ? [videoTrack, audioTrack] : [videoTrack]))
 
@@ -195,7 +203,7 @@ export function muxMkv(video: MkvVideoInfo, audio: MkvAudioInfo | null): Uint8Ar
       const tc = frameTimeMs - clusterStartMs
       // I 帧判定: 含 IDR (nal type 5)
       const isKey = nals
-        ? nals[fi].some(n => (n[0] & 0x1f) === 5)
+        ? nals[fi].some(n => (n[0] & 0x1F) === 5)
         : isKeyframeNal(video.frames[fi])
       blocks.push(simpleBlock(1, tc, isKey, videoBlocks[fi]))
     }
@@ -222,21 +230,21 @@ export function muxMkv(video: MkvVideoInfo, audio: MkvAudioInfo | null): Uint8Ar
 
   // ---- 组装 ----
   const ebmlHeader = concat([
-    ebmlUint(0x4286, 1),   // EBMLVersion
-    ebmlUint(0x42F7, 1),   // EBMLReadVersion
-    ebmlUint(0x42F2, 4),   // EBMLMaxIDLength
-    ebmlUint(0x42F3, 8),   // EBMLMaxSizeLength
+    ebmlUint(0x4286, 1), // EBMLVersion
+    ebmlUint(0x42F7, 1), // EBMLReadVersion
+    ebmlUint(0x42F2, 4), // EBMLMaxIDLength
+    ebmlUint(0x42F3, 8), // EBMLMaxSizeLength
     ebmlStr(0x4282, 'matroska'), // DocType
-    ebmlUint(0x4287, 4),   // DocTypeVersion
-    ebmlUint(0x4285, 2),   // DocTypeReadVersion
+    ebmlUint(0x4287, 4), // DocTypeVersion
+    ebmlUint(0x4285, 2), // DocTypeReadVersion
   ])
   const ebmlRoot = ebml(0x1A45DFA3, ebmlHeader)
 
   const info = ebml(0x1549A966, concat([
-    ebmlUint(0x2AD7B1, 1000000),       // TimestampScale = 1ms
-    ebmlFloat(0x4489, durationMs),       // Duration = 时间刻度数 (ms = durationMs)
-    ebmlStr(0x4D80, 'hoyo-files'),       // MuxingApp
-    ebmlStr(0x5741, 'hoyo-files'),       // WritingApp
+    ebmlUint(0x2AD7B1, 1000000), // TimestampScale = 1ms
+    ebmlFloat(0x4489, durationMs), // Duration = 时间刻度数 (ms = durationMs)
+    ebmlStr(0x4D80, 'hoyo-files'), // MuxingApp
+    ebmlStr(0x5741, 'hoyo-files'), // WritingApp
   ]))
 
   // 分段返回: EBML 头 / Segment 头(id+size) / Info+Tracks / 各 Cluster。
@@ -260,8 +268,9 @@ const IS_LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1
 /** 交错 PCM Int16 → LE 字节 (小端平台直接按内存字节拷贝, 免逐样本读写) */
 function pcmToBytes(pcm: Int16Array): Uint8Array {
   const bytes = new Uint8Array(pcm.length * 2)
-  if (IS_LITTLE_ENDIAN)
+  if (IS_LITTLE_ENDIAN) {
     bytes.set(new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength))
+  }
   else {
     const dv = new DataView(bytes.buffer)
     for (let i = 0; i < pcm.length; i++)
@@ -358,7 +367,7 @@ function readEbmlSize(data: Uint8Array, pos: number): { value: number, len: numb
   let len = 1
   while (len <= 8 && !(first & (0x80 >> (len - 1))))
     len++
-  let value = first & (0xff >> len)
+  let value = first & (0xFF >> len)
   for (let i = 1; i < len; i++)
     value = (value << 8) | data[pos + i]
   return { value, len }
@@ -369,15 +378,15 @@ const EBML_CONTAINER_IDS = new Set<number>([
   0x18538067, // Segment
   0x1549A966, // Info
   0x1654AE6B, // Tracks
-  0xAE,       // TrackEntry
+  0xAE, // TrackEntry
   0x1F43B675, // Cluster
   0x114D9B74, // SeekHead
-  0x4DBB,     // SeekEntry
-  0xA0,       // BlockGroup
+  0x4DBB, // SeekEntry
+  0xA0, // BlockGroup
   0x1C53BB6B, // Cues
   0x1254C367, // Tags
-  0xE0,       // Video
-  0xE1,       // Audio
+  0xE0, // Video
+  0xE1, // Audio
 ])
 
 /** 扁平解析 EBML 元素 (仅递归进入已知容器), 返回按位置排序的列表 */
@@ -395,7 +404,7 @@ function parseEbml(data: Uint8Array, start = 0, end = data.length): EbmlElement[
       size = szInfo.value
       sizeLen = szInfo.len
       // all-ones = unknown size
-      if (sizeLen === 8 && data[pos + idLen] === 0xff)
+      if (sizeLen === 8 && data[pos + idLen] === 0xFF)
         size = -1
     }
     const headerEnd = pos + idLen + sizeLen
@@ -451,9 +460,9 @@ export function injectPcmAudioToWebm(
   // 构建音频 TrackEntry (track number = 2)
   const audioTrackEntry = (() => {
     const entries: Uint8Array[] = [
-      ebmlUint(0xD7, 2),       // TrackNumber
-      ebmlUint(0x73C5, 2),     // TrackUID
-      ebmlUint(0x83, 2),       // TrackType = audio
+      ebmlUint(0xD7, 2), // TrackNumber
+      ebmlUint(0x73C5, 2), // TrackUID
+      ebmlUint(0x83, 2), // TrackType = audio
       ebmlStr(0x86, 'A_PCM/INT/LIT'),
       ebml(0xE1, concat([
         ebmlFloat(0xB5, audio.sampleRate),
@@ -518,9 +527,11 @@ function buildAudioClusters(audio: MkvAudioInfo): Uint8Array[] {
   return clusters
 }
 
-/** 判断 H.264 NAL 是否为关键帧 (含 IDR, nal type 5)。
+/**
+ * 判断 H.264 NAL 是否为关键帧 (含 IDR, nal type 5)。
  *  只扫描到第一个 VCL NAL (type 1-5) 为止 — AUD/SPS/PPS/SEI 之后紧跟的就是
- *  本帧的 VCL; 旧实现对非关键帧要扫完整帧 (几十~几百 KB) 才能返回 false。 */
+ *  本帧的 VCL; 旧实现对非关键帧要扫完整帧 (几十~几百 KB) 才能返回 false。
+ */
 function isKeyframeNal(frame: Uint8Array): boolean {
   let i = 0
   const len = frame.length
@@ -531,7 +542,7 @@ function isKeyframeNal(frame: Uint8Array): boolean {
     else if (frame[i] === 0 && frame[i + 1] === 0 && frame[i + 2] === 0 && frame[i + 3] === 1)
       scLen = 4
     if (scLen) {
-      const t = frame[i + scLen] & 0x1f
+      const t = frame[i + scLen] & 0x1F
       if (t >= 1 && t <= 5)
         return t === 5
       i += scLen + 1

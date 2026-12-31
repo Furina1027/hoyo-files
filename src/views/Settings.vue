@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { MkvAudioCodec, MkvExportLang, UsmAudioLang } from '@/store/settings'
 import type { CacheStats, CacheUnavailable } from '@/utils/idb'
-import { AUDIO_LANG_LABELS, API_BASE, GameList, ThemeOptions } from '@/constants/core'
+import { API_BASE, AUDIO_LANG_LABELS, GameList, ThemeOptions } from '@/constants/core'
 import { useSettings } from '@/store/settings'
 import { formatBytes } from '@/utils/file'
 import { clearCache, getCacheStats } from '@/utils/idb'
@@ -42,6 +42,7 @@ const gameStatuses = ref<Record<string, GameDataStatus> | null>(null)
 const refreshing = ref<Set<string>>(new Set())
 const refreshResults = ref<Record<string, RefreshResult | { error: string }>>({})
 const statusError = ref<string | null>(null)
+const browseError = ref<string | null>(null)
 const gameDirs = ref<Record<string, string>>({})
 
 function loadGameDirs() {
@@ -56,6 +57,7 @@ function saveGameDir(gameId: string) {
 
 /** 调用后端原生文件夹选择对话框 (需本地数据服务器, Windows) */
 async function browseGameDir(gameId: string) {
+  browseError.value = null
   try {
     const res = await fetch(`${API_BASE}/api/browse-dir`, {
       method: 'POST',
@@ -75,7 +77,7 @@ async function browseGameDir(gameId: string) {
   catch (err) {
     if ((err as Error).name !== 'AbortError') {
       console.error('选择文件夹失败:', err)
-      alert(`选择失败: ${(err as Error).message}\n\n该按钮需要本地数据服务器 (localhost)，纯静态部署不可用。`)
+      browseError.value = `选择失败: ${(err as Error).message}。该按钮需要本地数据服务器 (localhost)。`
     }
   }
 }
@@ -231,6 +233,9 @@ onMounted(() => {
       <div v-if="statusError" class="mb-3 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-600 dark:bg-red-900/20 dark:text-red-400">
         状态获取失败: {{ statusError }}
       </div>
+      <div v-if="browseError" role="alert" class="mb-3 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-600 dark:bg-red-900/20 dark:text-red-400">
+        {{ browseError }}
+      </div>
 
       <div v-else-if="!gameStatuses" class="flex items-center gap-2 text-sm text-gray-400 dark:text-gray-500">
         <LucideLoader2 class="h-4 w-4 animate-spin" />
@@ -246,7 +251,9 @@ onMounted(() => {
           <div class="flex items-center gap-2.5">
             <img :src="`/images/icon/${game.id}.png`" :alt="game.name" class="h-7 w-7 rounded-md">
             <div class="min-w-0 flex-1">
-              <p class="text-sm font-medium text-gray-800 dark:text-gray-200">{{ game.name }}</p>
+              <p class="text-sm font-medium text-gray-800 dark:text-gray-200">
+                {{ game.name }}
+              </p>
               <p class="text-xs text-gray-400 dark:text-gray-500">
                 {{ gameStatuses[game.id]?.versions ?? 0 }} 个版本
                 <template v-if="gameStatuses[game.id]?.latest_version">
@@ -303,7 +310,9 @@ onMounted(() => {
             class="mt-2 rounded-md bg-gray-50 px-2.5 py-1.5 text-xs dark:bg-gray-900/50"
           >
             <template v-if="(refreshResults[game.id] as { error?: string }).error">
-              <p class="text-red-500">刷新失败: {{ (refreshResults[game.id] as { error: string }).error }}</p>
+              <p class="text-red-500">
+                刷新失败: {{ (refreshResults[game.id] as { error: string }).error }}
+              </p>
             </template>
             <template v-else>
               <p class="text-gray-600 dark:text-gray-400">
@@ -400,6 +409,5 @@ onMounted(() => {
         <span>加载中...</span>
       </div>
     </div>
-
   </div>
 </template>

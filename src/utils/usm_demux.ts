@@ -55,7 +55,10 @@ export function parseUsmChunks(data: Uint8Array): UsmChunk[] {
       const start = pos + dataOffset + 8
       const size = chunkSize - dataOffset - padding
       const typeStr = String.fromCharCode(
-        data[pos] & 0x7f, data[pos + 1] & 0x7f, data[pos + 2] & 0x7f, data[pos + 3] & 0x7f,
+        data[pos] & 0x7F,
+        data[pos + 1] & 0x7F,
+        data[pos + 2] & 0x7F,
+        data[pos + 3] & 0x7F,
       )
       chunks.push({
         type: typeStr,
@@ -86,10 +89,10 @@ export function extractVideoStream(data: Uint8Array): Uint8Array {
 
 /** 视频掩码生成 (PyCriUsm UsmCrypter): key 为 0 表示未加密 */
 export function makeVideoMask(key: bigint): { mask1: Uint8Array, mask2: Uint8Array } {
-  const key1 = Number(key & 0xffffffffn)
+  const key1 = Number(key & 0xFFFFFFFFn)
   const key2 = Number(key >> 32n)
-  const k1 = new Uint8Array([key1 & 0xff, (key1 >> 8) & 0xff, (key1 >> 16) & 0xff, (key1 >> 24) & 0xff])
-  const k2 = new Uint8Array([key2 & 0xff, (key2 >> 8) & 0xff, (key2 >> 16) & 0xff, (key2 >> 24) & 0xff])
+  const k1 = new Uint8Array([key1 & 0xFF, (key1 >> 8) & 0xFF, (key1 >> 16) & 0xFF, (key1 >> 24) & 0xFF])
+  const k2 = new Uint8Array([key2 & 0xFF, (key2 >> 8) & 0xFF, (key2 >> 16) & 0xFF, (key2 >> 24) & 0xFF])
   const m = new Uint8Array(0x20)
   m[0x00] = k1[0]
   m[0x01] = k1[1]
@@ -171,7 +174,7 @@ export function decryptAudio(data: Uint8Array, audioMask: Uint8Array): Uint8Arra
     }
   }
   for (let i = start + fullGroups * 0x20; i < len; i++)
-    out[i] ^= audioMask[i & 0x1f]
+    out[i] ^= audioMask[i & 0x1F]
   return out
 }
 
@@ -244,13 +247,11 @@ export function decryptVideo(data: Uint8Array, mask1: Uint8Array, mask2: Uint8Ar
  * 每个版本文件的 nonce 各不相同, 必须从「正在播放的那份字节」里现读。
  */
 export function findVideoNonce(usm: Uint8Array): Uint8Array | null {
-  const marker = [0x3c, 0x4e, 0x55, 0x4c, 0x4c, 0x3e, 0x00, 0x56, 0x49, 0x44, 0x45, 0x4f, 0x5f, 0x48, 0x44, 0x52, 0x49, 0x4e, 0x46, 0x4f] // "<NULL>\0VIDEO_HDRINFO"
+  const marker = [0x3C, 0x4E, 0x55, 0x4C, 0x4C, 0x3E, 0x00, 0x56, 0x49, 0x44, 0x45, 0x4F, 0x5F, 0x48, 0x44, 0x52, 0x49, 0x4E, 0x46, 0x4F] // "<NULL>\0VIDEO_HDRINFO"
   const limit = Math.min(usm.length - marker.length, 0x10000)
-  outer: for (let i = 0; i <= limit; i++) {
-    for (let j = 0; j < marker.length; j++) {
-      if (usm[i + j] !== marker[j])
-        continue outer
-    }
+  for (let i = 0; i <= limit; i++) {
+    if (!marker.every((byte, index) => usm[i + index] === byte))
+      continue
     if (i < 8)
       return null
     return usm.slice(i - 8, i)
@@ -344,7 +345,10 @@ export function findVideoInfo(usm: Uint8Array): Record<string, number> {
     if (dsize < 0x20 || pos + 8 + dsize > usm.length)
       break
     const tag = String.fromCharCode(
-      usm[pos] & 0x7f, usm[pos + 1] & 0x7f, usm[pos + 2] & 0x7f, usm[pos + 3] & 0x7f,
+      usm[pos] & 0x7F,
+      usm[pos + 1] & 0x7F,
+      usm[pos + 2] & 0x7F,
+      usm[pos + 3] & 0x7F,
     )
     const kind = usm[pos + 15] & 3
     if (kind === 1 && tag === '@SFV') {

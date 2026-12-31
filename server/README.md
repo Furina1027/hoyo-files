@@ -13,11 +13,11 @@ pnpm server
 pnpm dev
 ```
 
-访问 `http://localhost:8600`。前端通过 `VITE_API_BASE` 读取数据:
+访问 Vite 输出的本地地址。开发模式默认通过 `.env.development` 的 `VITE_API_BASE` 读取本地数据:
 
 ```bash
-# .env.local (已按本地配置创建, 可修改)
-VITE_API_BASE="http://localhost:8787"
+# .env.development.local (可选，覆盖默认开发数据源)
+VITE_API_BASE="http://127.0.0.1:8787"
 ```
 
 ## 前端一键刷新 (无需命令行)

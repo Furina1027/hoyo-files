@@ -71,9 +71,14 @@ export function parseWavPcm(wav: Uint8Array): WavPcm {
   while (pos + 8 <= wav.length) {
     const id = dv.getUint32(pos, false)
     const size = dv.getUint32(pos + 4, true)
-    if (id === 0x666D7420)
+    if (id === 0x666D7420) {
       fmt = { channels: dv.getUint16(pos + 10, true), sampleRate: dv.getUint32(pos + 12, true), bits: dv.getUint16(pos + 22, true) }
-    else if (id === 0x64617461) { dataOff = pos + 8; dataLen = size; break }
+    }
+    else if (id === 0x64617461) {
+      dataOff = pos + 8
+      dataLen = size
+      break
+    }
     pos += 8 + size + (size & 1)
   }
   if (!fmt || dataOff < 0 || fmt.bits !== 16)

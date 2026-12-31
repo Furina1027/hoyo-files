@@ -16,9 +16,12 @@ import fs from 'node:fs'
 import path from 'node:path'
 import zlib from 'node:zlib'
 import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
+import { once } from 'node:events'
 import { fileURLToPath } from 'node:url'
 
 import { assembleUsmFromChunks, detectUsmBytes, detectUsmFormat, downloadPredownloadFiles, gameStatus, GAMES, predownloadChunkInfo, predownloadDir, predownloadSummary, readJsonCached, refreshGame, updateUsmHistory, usmBytesToMkv, usmBytesToMp4, usmBytesToWebm, usmToMp4 } from './refresh.mjs'
+import { allowedHost, existingFileWithin, fetchCdn, isSafeRelPath, isSafeVersion, isWithin, originAllowed, safeDirectUrl } from './security.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -30,6 +33,10 @@ function argValue(name, fallback) {
 
 const PORT = Number(argValue('--port', process.env.PORT || 8787))
 const DATA_ROOT = path.resolve(__dirname, argValue('--data', '../pkg_version'))
+const HOST = argValue('--host', '127.0.0.1')
+const ALLOWED_HOSTS = argValue('--allow-host', '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean)
+if (!['0.0.0.0', '::', '127.0.0.1', 'localhost', '::1'].includes(HOST))
+  ALLOWED_HOSTS.push(HOST.toLowerCase())
 
 // ---- 本地游戏文件回退（USM 视频）----
 // 游戏实际播放的可能是 Persistent 热更副本（如崩铁 Act3060/3070，其 VIDEO_HDRINFO
@@ -65,45 +72,6 @@ const GAME_NAMES = {
 //   3) game_dir 必须包含对应游戏的 *_Data 目录, USM 相对路径逐段拒绝 '..';
 //   4) game/gameId 只认 GAMES 白名单 (route 参数经 safeDecode 可解出 '../')。
 
-/** 官方 CDN 域名后缀 (数据源 autopatchcn.*, 新游戏/海外域在 .hoyoverse.com / .mihoyo.com 下) */
-const CDN_SUFFIXES = [
-  'yuanshen.com',
-  'bhsr.com',
-  'juequling.com',
-  'bh3.com',
-  'hygxbgd.com',
-  'hoyoverse.com',
-  'mihoyo.com',
-]
-
-/** 回环来源才放行: vite dev (localhost/127.0.0.1 任意端口) 与无 Origin 的请求 (地址栏/curl/同源) */
-function originAllowed(req) {
-  const origin = req.headers.origin
-  if (!origin)
-    return true
-  try {
-    const { hostname } = new URL(origin)
-    return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]'
-  }
-  catch {
-    return false
-  }
-}
-
-/** 直链白名单: 仅 https + 官方 CDN 域; 不合法返回 '' (调用方跳过直链, 走 chunk 组装回退) */
-function safeDirectUrl(raw) {
-  try {
-    const u = new URL(String(raw))
-    const host = u.hostname
-    if (u.protocol !== 'https:' || !CDN_SUFFIXES.some(s => host === s || host.endsWith(`.${s}`)))
-      return ''
-    return String(raw)
-  }
-  catch {
-    return ''
-  }
-}
-
 /** game_dir 必须是对应游戏的安装根目录 (含 *_Data), 否则视为无效, 回退内置 GAME_DIRS */
 const GAME_ROOT_MARKER = {
   hk4e: 'YuanShen_Data',
@@ -112,7 +80,7 @@ const GAME_ROOT_MARKER = {
   hyg: 'PetitPlanet_Data',
 }
 
-function sanitizeGameDir(game, raw) {
+async function sanitizeGameDir(game, raw) {
   const dir = String(raw ?? '').trim()
   if (!dir)
     return null
@@ -121,7 +89,7 @@ function sanitizeGameDir(game, raw) {
   if (!marker || !/^[a-zA-Z]:[\\/]/.test(dir))
     return null
   try {
-    return fs.statSync(path.join(dir, marker)).isDirectory() ? dir : null
+    return (await fs.promises.stat(path.join(dir, marker))).isDirectory() ? await fs.promises.realpath(dir) : null
   }
   catch {
     return null
@@ -132,11 +100,6 @@ function sanitizeGameDir(game, raw) {
 function knownGameId(raw) {
   const id = String(raw ?? '')
   return Object.hasOwn(GAMES, id) ? id : ''
-}
-
-/** 视频根内的相对路径: 逐段拒绝 '..' 与盘符段, 防止借精确命中分支穿越视频根读任意文件 */
-function isSafeRelPath(rel) {
-  return !rel.split(/[\\/]/).some(seg => seg === '..' || /^[a-zA-Z]:$/.test(seg))
 }
 
 // 67_test 在 7.1 已无法正常播放，但资源结构与历史 67 相同。
@@ -199,49 +162,39 @@ function relWithinVideoRoots(file, dirs) {
 const LOCAL_DIR_INDEX_TTL = 30_000
 const localDirIndexCache = new Map()
 
-function localDirIndex(rootDir) {
+async function localDirIndex(rootDir) {
   const now = Date.now()
   const hit = localDirIndexCache.get(rootDir)
-  if (hit && now - hit.at < LOCAL_DIR_INDEX_TTL)
-    return hit
-
-  const byName = new Map()
-  const byLower = new Map()
-  const stack = [rootDir]
-  let scanned = 0
-  while (stack.length && scanned < 200_000) {
-    const cur = stack.pop()
-    let entries
-    try {
-      entries = fs.readdirSync(cur, { withFileTypes: true })
-    }
-    catch { continue }
-    for (const e of entries) {
-      scanned++
-      const cp = path.join(cur, e.name)
-      if (e.isDirectory()) {
-        stack.push(cp)
-      }
-      else if (e.name.toLowerCase().endsWith('.usm')) {
-        const nameHits = byName.get(e.name)
-        if (nameHits)
-          nameHits.push(cp)
-        else
-          byName.set(e.name, [cp])
-
-        const low = e.name.toLowerCase()
-        const lowHits = byLower.get(low)
-        if (lowHits)
-          lowHits.push(cp)
-        else
-          byLower.set(low, [cp])
+  if (hit && now - hit.at < LOCAL_DIR_INDEX_TTL) return hit.promise
+  const promise = (async () => {
+    const byName = new Map(), byLower = new Map()
+    const stack = [rootDir]
+    let scanned = 0
+    while (stack.length && scanned < 200_000) {
+      const cur = stack.pop()
+      let entries
+      try { entries = await fs.promises.readdir(cur, { withFileTypes: true }) }
+      catch { continue }
+      for (const entry of entries) {
+        scanned++
+        if (scanned > 200_000) break
+        const target = path.join(cur, entry.name)
+        if (entry.isDirectory() && !entry.isSymbolicLink()) stack.push(target)
+        else if (entry.isFile() && entry.name.toLowerCase().endsWith('.usm')) {
+          const lower = entry.name.toLowerCase()
+          if (!byName.has(entry.name)) byName.set(entry.name, [])
+          if (!byLower.has(lower)) byLower.set(lower, [])
+          byName.get(entry.name).push(target)
+          byLower.get(lower).push(target)
+        }
       }
     }
-  }
-
-  const entry = { at: now, byName, byLower }
-  localDirIndexCache.set(rootDir, entry)
-  return entry
+    return { byName, byLower }
+  })()
+  localDirIndexCache.delete(rootDir)
+  localDirIndexCache.set(rootDir, { at: now, promise })
+  while (localDirIndexCache.size > 8) localDirIndexCache.delete(localDirIndexCache.keys().next().value)
+  return promise
 }
 
 /** 视频根属于哪一类（用于日志与前端展示本地来源） */
@@ -290,48 +243,38 @@ async function mapPool(items, limit, fn) {
 async function locateLocalUsm(game, file, customRoot = null) {
   const root = customRoot || GAME_DIRS[game]
   const dirs = GAME_VIDEO_DIRS[game]
-  if (!root || !dirs)
-    return null
-  const norm = String(file).replace(/\\/g, '/')
+  if (!root || !dirs || !isSafeRelPath(file)) return null
+  const norm = file.replace(/\\/g, '/')
   const base = path.basename(norm)
-  if (!base.toLowerCase().endsWith('.usm'))
-    return null
+  if (!base.toLowerCase().endsWith('.usm')) return null
   const rel = relWithinVideoRoots(norm, dirs)
-  // rel 来自请求, 含 '..' 即可在精确命中分支拼出视频根之外的任意路径, 直接拒掉
-  if (rel !== null && !isSafeRelPath(rel))
-    return null
-  const relLow = rel ? rel.toLowerCase() : null
+  if (rel !== null && !isSafeRelPath(rel)) return null
+  const gameRoot = await fs.promises.realpath(root).catch(() => null)
+  if (!gameRoot) return null
+  const roots = []
+  for (const sub of dirs) {
+    const dir = await fs.promises.realpath(path.join(root, sub)).catch(() => null)
+    if (dir && isWithin(gameRoot, dir)) roots.push({ dir, sub })
+  }
   const hit = (p, sub, how) => ({ path: p, root: sub, kind: localRootKind(sub), how })
-
-  // 1) 按请求里的目录精确命中
-  if (rel) {
-    for (const sub of dirs) {
-      const p = path.join(root, sub, rel)
-      if (await pathExists(p))
-        return hit(p, sub, '')
-    }
+  for (const { dir, sub } of roots) {
+    if (!rel) continue
+    const exact = await existingFileWithin(dir, path.join(dir, rel))
+    if (exact) return hit(exact, sub, '')
   }
-  // 2) 根内按文件名直查
-  for (const sub of dirs) {
-    const p = path.join(root, sub, base)
-    if (await pathExists(p))
-      return hit(p, sub, '')
+  for (const { dir, sub } of roots) {
+    const exact = await existingFileWithin(dir, path.join(dir, base))
+    if (exact) return hit(exact, sub, '')
   }
-  // 3) 递归兜底（分层目录）
-  for (const sub of dirs) {
-    const rootDir = path.join(root, sub)
-    if (!(await pathExists(rootDir)))
-      continue
-    const { byName, byLower } = localDirIndex(rootDir)
+  for (const { dir, sub } of roots) {
+    const { byName, byLower } = await localDirIndex(dir)
     const hits = byName.get(base) ?? byLower.get(base.toLowerCase()) ?? []
-    if (!hits.length)
-      continue
-    if (relLow) {
-      const exact = hits.find(p => p.replace(/\\/g, '/').toLowerCase().endsWith(`/${relLow}`))
-      if (exact)
-        return hit(exact, sub, '(递归/精确路径)')
+    const relLow = rel?.toLowerCase()
+    const ordered = relLow ? [...hits].sort((a, b) => Number(b.replace(/\\/g, '/').toLowerCase().endsWith(`/${relLow}`)) - Number(a.replace(/\\/g, '/').toLowerCase().endsWith(`/${relLow}`))) : hits
+    for (const candidate of ordered) {
+      const verified = await existingFileWithin(dir, candidate)
+      if (verified) return hit(verified, sub, '(递归)')
     }
-    return hit(hits[0], sub, '(递归)')
   }
   return null
 }
@@ -343,8 +286,9 @@ async function locateLocalUsm(game, file, customRoot = null) {
  * 只放最近 2 个文件且总量受限；缓存条目被调用方只读（解密/解析均先拷贝），共享安全。
  */
 const LOCAL_USM_CACHE_MAX_ENTRIES = 2
-const LOCAL_USM_CACHE_MAX_BYTES = 1.5 * 1024 * 1024 * 1024
+const LOCAL_USM_CACHE_MAX_BYTES = 256 * 1024 * 1024
 const localUsmCache = new Map() // key -> Uint8Array
+const localUsmReads = new Map()
 
 function localUsmCacheKey(p, stat) {
   return `${p}|${stat.mtimeMs}|${stat.size}`
@@ -361,12 +305,13 @@ function localUsmCacheGet(key) {
 }
 
 function localUsmCachePut(key, bytes) {
+  if (bytes.length > LOCAL_USM_CACHE_MAX_BYTES) return
   localUsmCache.set(key, bytes)
   let total = 0
   for (const v of localUsmCache.values())
     total += v.length
   while (localUsmCache.size > LOCAL_USM_CACHE_MAX_ENTRIES
-    || (total > LOCAL_USM_CACHE_MAX_BYTES && localUsmCache.size > 1)) {
+    || total > LOCAL_USM_CACHE_MAX_BYTES) {
     const oldest = localUsmCache.keys().next().value
     const evicted = localUsmCache.get(oldest)
     localUsmCache.delete(oldest)
@@ -391,13 +336,22 @@ async function fetchLocalUsm(game, file, log = () => {}, customRoot = null) {
     log(`[usm] 使用本地游戏文件${found.how} (${found.kind}, 缓存命中): ${found.path} (${bytes.length} 字节)`)
     return bytes
   }
+  let pending = localUsmReads.get(key)
+  if (!pending) {
+    pending = fs.promises.readFile(found.path)
+    localUsmReads.set(key, pending)
+  }
   let buf
   try {
-    buf = await fs.promises.readFile(found.path)
+    buf = await pending
   }
   catch (err) {
     log(`[usm] 本地文件读取失败: ${found.path}: ${err.message}`)
     return null
+  }
+  finally {
+    if (localUsmReads.get(key) === pending)
+      localUsmReads.delete(key)
   }
   bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
   localUsmCachePut(key, bytes)
@@ -436,13 +390,12 @@ async function fetchLocalUsmHead(game, file, log = () => {}, customRoot = null, 
   const buf = Buffer.allocUnsafe(len)
   const fd = await fs.promises.open(found.path, 'r')
   try {
-    await fd.read(buf, 0, len, 0)
+    const { bytesRead } = await fd.read(buf, 0, len, 0)
+    return new Uint8Array(buf.buffer, buf.byteOffset, bytesRead)
   }
   finally {
     await fd.close()
   }
-  log(`[usm] 探测: 读取头部 ${len} 字节 (文件共 ${stat.size} 字节) ${found.path}`)
-  return new Uint8Array(buf.buffer, buf.byteOffset, len)
 }
 
 const MIME = {
@@ -456,6 +409,8 @@ const MIME = {
 
 /** JSON gzip 结果缓存: filePath -> { mtimeMs, size, gz } (文件 mtime 变化自动失效) */
 const gzipCache = new Map()
+const GZIP_CACHE_MAX_BYTES = 32 * 1024 * 1024
+let gzipCacheBytes = 0
 
 /**
  * 宽松解码 URL 路径段。
@@ -486,15 +441,15 @@ function sendBadRequest(res) {
 async function handleRequest(req, res) {
   // 仅放行回环 Origin: 外部网站发出的跨域请求一律 403, 防止被任意网页 drive-by 调用
   // (无 Origin = 地址栏导航 / curl / 同源请求, 照常放行)
-  if (!originAllowed(req)) {
+  if (!allowedHost(req.headers.host, ALLOWED_HOSTS) || !originAllowed(req.headers.origin, ALLOWED_HOSTS)) {
     res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' })
     res.end('Forbidden')
     return
   }
   const origin = req.headers.origin
+  res.setHeader('Vary', 'Origin')
   if (origin) {
     res.setHeader('Access-Control-Allow-Origin', origin)
-    res.setHeader('Vary', 'Origin')
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
   }
@@ -505,33 +460,46 @@ async function handleRequest(req, res) {
   }
 
   const url = new URL(req.url, `http://${req.headers.host}`)
+  if (url.host !== req.headers.host && !allowedHost(url.host, ALLOWED_HOSTS)) return sendBadRequest(res)
+  if (/^\/api\/usm-(?:detect|mp4|mkv|webm|proxy)$/.test(url.pathname)) {
+    const game = url.searchParams.get('game')
+    const file = url.searchParams.get('file')
+    const version = url.searchParams.get('version')
+    if (!knownGameId(game) || !isSafeRelPath(file) || !file.toLowerCase().endsWith('.usm') || (version && !isSafeVersion(version))) return sendBadRequest(res)
+  }
   const t0 = Date.now()
+  const clientAbort = new AbortController()
+  res.once('close', () => clientAbort.abort())
   const tlog = (...a) => console.log(`[${new Date().toISOString().slice(11, 23)}]`, ...a)
   if (url.pathname.startsWith('/api/'))
     tlog(`[api] ${req.method} ${url.pathname}${url.searchParams.get('file') ? ' file=' + url.searchParams.get('file').split('/').pop() : ''}`)
 
-  // 读取请求体
-  function readBody(request) {
-    return new Promise((resolve) => {
-      let data = ''
-      request.on('data', chunk => data += chunk)
-      request.on('end', () => resolve(data))
-    })
+  // 限制并严格解析请求体，避免错误 JSON 隐式触发全量下载。
+  async function readBody(request) {
+    const chunks = []
+    let bytes = 0
+    for await (const chunk of request) {
+      bytes += chunk.length
+      if (bytes > 2 * 1024 * 1024) throw Object.assign(new Error('请求体过大'), { statusCode: 413 })
+      chunks.push(chunk)
+    }
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('JSON 请求体无效')
+    return body
   }
 
   // ---- API: 批量探测本地游戏文件 (CDN 已下架时, 前端据此判断还能否播放/导出) ----
   // 只回「在不在 + 在哪」，不读字节：一次请求几百个路径也只做存在性检查。
   if (url.pathname === '/api/usm-local-files' && req.method === 'POST') {
-    let body = {}
-    try {
-      body = JSON.parse((await readBody(req)) || '{}')
-    }
-    catch { /* 非法 body 视为空 */ }
+    let body
+    try { body = await readBody(req) }
+    catch (err) { res.writeHead(err.statusCode ?? 400); res.end('Invalid JSON'); return }
     const game = knownGameId(body.game)
-    const gameDir = sanitizeGameDir(game, body.game_dir)
+    const gameDir = await sanitizeGameDir(game, body.game_dir)
     const files = Array.isArray(body.files) ? body.files : []
+    if (files.length > 10_000 || files.some(f => !isSafeRelPath(f))) return sendBadRequest(res)
     try {
-      const found = {}
+      const found = Object.create(null)
       const results = await mapPool(files.filter(f => typeof f === 'string' && f), 16, async (f) => {
         const request = resolveUsmBackendRequest(game, f, '')
         let hit = await locateLocalUsm(game, request.file, gameDir)
@@ -555,6 +523,8 @@ async function handleRequest(req, res) {
       res.end(JSON.stringify({ game, game_dir: gameDir ?? GAME_DIRS[game] ?? null, found }))
     }
     catch (err) {
+      if (res.destroyed) return
+      if (res.headersSent) { res.destroy(); return }
       res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' })
       res.end(JSON.stringify({ error: err.message }))
     }
@@ -569,7 +539,7 @@ async function handleRequest(req, res) {
     const version = request.version
     // 直链只接受官方 CDN 域 (SSRF 防护); 非法值置空, 后续走 chunk 组装回退
     const target = request.aliased ? '' : safeDirectUrl(url.searchParams.get('url') ?? '')
-    const gameDir = sanitizeGameDir(game, url.searchParams.get('game_dir'))
+    const gameDir = await sanitizeGameDir(game, url.searchParams.get('game_dir'))
     try {
       let format = null
       const localUsmHead = await fetchLocalUsmHead(game, file, msg => tlog(msg), gameDir)
@@ -585,7 +555,7 @@ async function handleRequest(req, res) {
       }
       if (!format && target) {
         try {
-          format = await detectUsmFormat(target, { game, file, dataDir: DATA_ROOT, log: msg => tlog(msg) })
+          format = await detectUsmFormat(target, { game, file, dataDir: DATA_ROOT, log: msg => tlog(msg), signal: clientAbort.signal })
         }
         catch (err) {
           console.log(`[usm-detect] 直链失败, 回退 chunk: ${err.message}`)
@@ -595,13 +565,15 @@ async function handleRequest(req, res) {
       // 而最新版本的清单必然不含已下架文件，白付一次 chunk 索引构建的代价。
       // 本地文件已在上面命中，这里只处理「浏览器直链挂了但知道目标版本」的情况。
       if (!format && version && game && file) {
-        const usm = await assembleUsmFromChunks(game, file, { version, dataDir: DATA_ROOT, log: msg => tlog(msg) })
+        const usm = await assembleUsmFromChunks(game, file, { version, dataDir: DATA_ROOT, log: msg => tlog(msg), signal: clientAbort.signal })
         format = await detectUsmBytes(usm, { game, file, dataDir: DATA_ROOT, log: msg => tlog(msg) })
       }
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
       res.end(JSON.stringify({ format }))
     }
     catch (err) {
+      if (res.destroyed) return
+      if (res.headersSent) { res.destroy(); return }
       res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' })
       res.end(JSON.stringify({ error: err.message }))
     }
@@ -614,12 +586,12 @@ async function handleRequest(req, res) {
     const request = resolveUsmBackendRequest(game, url.searchParams.get('file') ?? '', url.searchParams.get('version') ?? '')
     const file = request.file
     const version = request.version
-    const gameDir = sanitizeGameDir(game, url.searchParams.get('game_dir'))
+    const gameDir = await sanitizeGameDir(game, url.searchParams.get('game_dir'))
     // 直链只接受官方 CDN 域 (SSRF 防护); 非法值置空, 后续走 chunk 组装回退
     let target = request.aliased ? '' : safeDirectUrl(url.searchParams.get('url') ?? '')
     // 支持按 游戏+文件+版本 拼直链 (兼容旧调用)
     if (!target && version) {
-      const versions = readJsonCached(path.join(DATA_ROOT, `${game}_versions.json`))
+      const versions = await readJsonCached(path.join(DATA_ROOT, `${game}_versions.json`))
       const base = versions?.[version]?.decompressed_path
       if (base)
         target = safeDirectUrl(`${base.replace(/\/+$/, '')}/${file}`)
@@ -632,25 +604,26 @@ async function handleRequest(req, res) {
       }
       if (!mp4 && target) {
         try {
-          mp4 = await usmToMp4(target, { game, file, dataDir: DATA_ROOT, log: msg => tlog(msg) })
+          mp4 = await usmToMp4(target, { game, file, dataDir: DATA_ROOT, log: msg => tlog(msg), signal: clientAbort.signal })
         }
         catch (err) {
           console.log(`[usm-mp4] 直链失败, 回退 chunk: ${err.message}`)
         }
       }
       if (!mp4) {
-        const usm = await assembleUsmFromChunks(game, file, { version, dataDir: DATA_ROOT, log: msg => tlog(msg) })
+        const usm = await assembleUsmFromChunks(game, file, { version, dataDir: DATA_ROOT, log: msg => tlog(msg), signal: clientAbort.signal })
         mp4 = await usmBytesToMp4(usm, { game, file, dataDir: DATA_ROOT, log: msg => tlog(msg) })
       }
       res.writeHead(200, {
         'Content-Type': 'video/mp4',
         'Content-Length': mp4.length,
         'Cache-Control': 'no-cache',
-        'Accept-Ranges': 'bytes',
-      })
+              })
       res.end(mp4, () => tlog('[api] usm-mp4 响应已发送', ((Date.now()-t0)/1000).toFixed(2)+'s'))
     }
     catch (err) {
+      if (res.destroyed) return
+      if (res.headersSent) { res.destroy(); return }
       res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' })
       res.end(`USM 转换失败: ${err.message}`)
     }
@@ -667,11 +640,11 @@ async function handleRequest(req, res) {
     const parsedCh = rawCh == null || rawCh === '' ? null : Number(rawCh)
     const chIndex = Number.isInteger(parsedCh) && parsedCh >= 0 ? parsedCh : null
     const audioCodec = url.searchParams.get('acodec') === 'aac' ? 'aac' : 'flac'
-    const gameDir = sanitizeGameDir(game, url.searchParams.get('game_dir'))
+    const gameDir = await sanitizeGameDir(game, url.searchParams.get('game_dir'))
     // 直链只接受官方 CDN 域 (SSRF 防护); 非法值置空, 后续走 chunk 组装回退
     let target = request.aliased ? '' : safeDirectUrl(url.searchParams.get('url') ?? '')
     if (!target && version) {
-      const versions = readJsonCached(path.join(DATA_ROOT, `${game}_versions.json`))
+      const versions = await readJsonCached(path.join(DATA_ROOT, `${game}_versions.json`))
       const base = versions?.[version]?.decompressed_path
       if (base)
         target = safeDirectUrl(`${base.replace(/\/+$/, '')}/${file}`)
@@ -686,9 +659,9 @@ async function handleRequest(req, res) {
       }
       if (!mkv && target) {
         try {
-          const res0 = await fetch(target, {
+          const res0 = await fetchCdn(target, {
             headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36' },
-            signal: AbortSignal.timeout(300_000),
+            signal: AbortSignal.any([clientAbort.signal, AbortSignal.timeout(300_000)]),
           })
           if (res0.ok) {
             mkv = await usmBytesToMkv(new Uint8Array(await res0.arrayBuffer()), { game, file, dataDir: DATA_ROOT, chIndex, audioCodec, log: msg => tlog(msg) })
@@ -702,7 +675,7 @@ async function handleRequest(req, res) {
         }
       }
       if (!mkv) {
-        const usm = await assembleUsmFromChunks(game, file, { version, dataDir: DATA_ROOT, log: msg => tlog(msg) })
+        const usm = await assembleUsmFromChunks(game, file, { version, dataDir: DATA_ROOT, log: msg => tlog(msg), signal: clientAbort.signal })
         mkv = await usmBytesToMkv(usm, { game, file, dataDir: DATA_ROOT, chIndex, audioCodec, log: msg => tlog(msg) })
       }
       const total = mkv.reduce((s, p) => s + p.length, 0)
@@ -710,13 +683,16 @@ async function handleRequest(req, res) {
         'Content-Type': 'video/x-matroska',
         'Content-Length': total,
         'Cache-Control': 'no-cache',
-        'Accept-Ranges': 'bytes',
       })
-      for (const part of mkv)
-        res.write(part)
+      for (const part of mkv) {
+        if (res.destroyed) return
+        if (!res.write(part)) await once(res, 'drain', { signal: AbortSignal.any([clientAbort.signal, AbortSignal.timeout(60_000)]) })
+      }
       res.end(() => tlog('[api] usm-mkv 响应已发送', ((Date.now()-t0)/1000).toFixed(2)+'s'))
     }
     catch (err) {
+      if (res.destroyed) return
+      if (res.headersSent) { res.destroy(); return }
       res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' })
       res.end(`USM 转换失败: ${err.message}`)
     }
@@ -732,11 +708,11 @@ async function handleRequest(req, res) {
     const parsedCh = rawCh == null || rawCh === '' ? null : Number(rawCh)
     const chIndex = Number.isInteger(parsedCh) && parsedCh >= 0 ? parsedCh : null
     const includeAudio = url.searchParams.get('audio') !== '0'
-    const gameDir = sanitizeGameDir(game, url.searchParams.get('game_dir'))
+    const gameDir = await sanitizeGameDir(game, url.searchParams.get('game_dir'))
     // 直链只接受官方 CDN 域 (SSRF 防护); 非法值置空, 后续走 chunk 组装回退
     let target = request.aliased ? '' : safeDirectUrl(url.searchParams.get('url') ?? '')
     if (!target && version) {
-      const versions = readJsonCached(path.join(DATA_ROOT, `${game}_versions.json`))
+      const versions = await readJsonCached(path.join(DATA_ROOT, `${game}_versions.json`))
       const base = versions?.[version]?.decompressed_path
       if (base)
         target = safeDirectUrl(`${base.replace(/\/+$/, '')}/${file}`)
@@ -748,9 +724,9 @@ async function handleRequest(req, res) {
         webm = await usmBytesToWebm(localUsm, { game, file, dataDir: DATA_ROOT, chIndex, includeAudio, log: msg => tlog(msg) })
       if (!webm && target) {
         try {
-          const res0 = await fetch(target, {
+          const res0 = await fetchCdn(target, {
             headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36' },
-            signal: AbortSignal.timeout(300_000),
+            signal: AbortSignal.any([clientAbort.signal, AbortSignal.timeout(300_000)]),
           })
           if (res0.ok)
             webm = await usmBytesToWebm(new Uint8Array(await res0.arrayBuffer()), { game, file, dataDir: DATA_ROOT, chIndex, includeAudio, log: msg => tlog(msg) })
@@ -760,18 +736,19 @@ async function handleRequest(req, res) {
         }
       }
       if (!webm) {
-        const usm = await assembleUsmFromChunks(game, file, { version, dataDir: DATA_ROOT, log: msg => tlog(msg) })
+        const usm = await assembleUsmFromChunks(game, file, { version, dataDir: DATA_ROOT, log: msg => tlog(msg), signal: clientAbort.signal })
         webm = await usmBytesToWebm(usm, { game, file, dataDir: DATA_ROOT, chIndex, includeAudio, log: msg => tlog(msg) })
       }
       res.writeHead(200, {
         'Content-Type': 'video/webm',
         'Content-Length': webm.length,
         'Cache-Control': 'no-cache',
-        'Accept-Ranges': 'bytes',
-      })
+              })
       res.end(webm, () => tlog('[api] usm-webm 响应已发送', ((Date.now() - t0) / 1000).toFixed(2) + 's'))
     }
     catch (err) {
+      if (res.destroyed) return
+      if (res.headersSent) { res.destroy(); return }
       res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' })
       res.end(`USM 转换失败: ${err.message}`)
     }
@@ -786,39 +763,36 @@ async function handleRequest(req, res) {
     const version = request.version
     // 直链只接受官方 CDN 域 (SSRF 防护); 非法值置空, 后续走 chunk 组装回退
     const target = request.aliased ? '' : safeDirectUrl(url.searchParams.get('url') ?? '')
-    const gameDir = sanitizeGameDir(game, url.searchParams.get('game_dir'))
+    const gameDir = await sanitizeGameDir(game, url.searchParams.get('game_dir'))
     const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36'
     try {
       // 本地游戏文件优先（Persistent 副本的 nonce/audioKey 与 CDN 基线不同）
-      const localUsm = await fetchLocalUsm(game, file, msg => tlog(msg), gameDir)
-      if (localUsm) {
-        res.writeHead(200, {
-          'Content-Type': 'application/octet-stream',
-          'Content-Length': localUsm.length,
-          'Cache-Control': 'no-cache',
-        })
-        res.end(localUsm)
+      const found = await locateLocalUsm(game, file, gameDir)
+      if (found) {
+        const stat = await fs.promises.stat(found.path)
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': stat.size, 'Cache-Control': 'no-cache' })
+        await pipeline(fs.createReadStream(found.path), res)
         return
       }
       if (target) {
-        const upstream = await fetch(target, {
-          headers: { 'User-Agent': UA },
-          signal: AbortSignal.timeout(300_000),
-        })
-        if (upstream.ok) {
-          const len = upstream.headers.get('content-length') ?? ''
-          res.writeHead(200, {
-            'Content-Type': 'application/octet-stream',
-            ...(len ? { 'Content-Length': len } : {}),
-            'Cache-Control': 'no-cache',
-          })
-          // pipe 自带背压处理; 手写 read 循环会无视 res.write 的缓冲水位
-          Readable.fromWeb(upstream.body).pipe(res)
-          return
+        try {
+          const abort = new AbortController()
+          res.once('close', () => abort.abort())
+          const upstream = await fetchCdn(target, { headers: { 'User-Agent': UA }, signal: AbortSignal.any([abort.signal, AbortSignal.timeout(300_000)]) })
+          if (upstream.ok && upstream.body) {
+            const length = upstream.headers.get('content-length')
+            res.writeHead(200, { 'Content-Type': 'application/octet-stream', ...(length && !upstream.headers.get('content-encoding') ? { 'Content-Length': length } : {}), 'Cache-Control': 'no-cache' })
+            await pipeline(Readable.fromWeb(upstream.body), res)
+            return
+          }
+          await upstream.body?.cancel()
         }
-        console.log(`[usm-proxy] 直链失败 HTTP ${upstream.status}, 回退 chunk`)
+        catch (err) {
+          if (res.headersSent || res.destroyed) { res.destroy(); return }
+          tlog(`[usm-proxy] 直链失败，回退 chunk: ${err.message}`)
+        }
       }
-      const usm = await assembleUsmFromChunks(game, file, { version, dataDir: DATA_ROOT, log: msg => tlog(msg) })
+      const usm = await assembleUsmFromChunks(game, file, { version, dataDir: DATA_ROOT, log: msg => tlog(msg), signal: clientAbort.signal })
       res.writeHead(200, {
         'Content-Type': 'application/octet-stream',
         'Content-Length': usm.length,
@@ -827,6 +801,8 @@ async function handleRequest(req, res) {
       res.end(usm)
     }
     catch (err) {
+      if (res.destroyed) return
+      if (res.headersSent) { res.destroy(); return }
       res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' })
       res.end(`USM 获取失败: ${err.message}`)
     }
@@ -840,13 +816,11 @@ async function handleRequest(req, res) {
       res.end(JSON.stringify({ error: '文件夹选择对话框仅支持 Windows' }))
       return
     }
-    let body = {}
-    try {
-      body = JSON.parse(await readBody(req))
-    }
-    catch { /* 空 body */ }
+    let body
+    try { body = await readBody(req) }
+    catch (err) { res.writeHead(err.statusCode ?? 400); res.end('Invalid JSON'); return }
     // 只取已知游戏 id 对应的中文名, 客户端字符串绝不拼进 PowerShell 脚本
-    const label = GAME_NAMES[body.gameId] ?? '游戏'
+    const label = Object.hasOwn(GAME_NAMES, body.gameId) ? GAME_NAMES[body.gameId] : '游戏'
     // 用 PowerShell 调出系统原生文件夹选择对话框; windowsHide 避免闪窗
     const psScript = `
       Add-Type -AssemblyName System.Windows.Forms
@@ -884,6 +858,8 @@ async function handleRequest(req, res) {
       res.end(JSON.stringify({ path: result }))
     }
     catch (err) {
+      if (res.destroyed) return
+      if (res.headersSent) { res.destroy(); return }
       res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' })
       res.end(JSON.stringify({ error: err.message }))
     }
@@ -893,7 +869,7 @@ async function handleRequest(req, res) {
   // ---- API: 游戏数据状态 ----
   if (url.pathname === '/api/games' && req.method === 'GET') {
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
-    res.end(JSON.stringify(gameStatus(DATA_ROOT)))
+    res.end(JSON.stringify(await gameStatus(DATA_ROOT)))
     return
   }
 
@@ -911,6 +887,8 @@ async function handleRequest(req, res) {
       res.end(JSON.stringify(result))
     }
     catch (err) {
+      if (res.destroyed) return
+      if (res.headersSent) { res.destroy(); return }
       res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' })
       res.end(JSON.stringify({ error: err.message }))
     }
@@ -926,11 +904,13 @@ async function handleRequest(req, res) {
       return
     }
     try {
-      const result = updateUsmHistory(gameId, DATA_ROOT, msg => tlog(msg))
+      const result = await updateUsmHistory(gameId, DATA_ROOT, msg => tlog(msg))
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
       res.end(JSON.stringify(result))
     }
     catch (err) {
+      if (res.destroyed) return
+      if (res.headersSent) { res.destroy(); return }
       res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' })
       res.end(JSON.stringify({ error: err.message }))
     }
@@ -947,11 +927,13 @@ async function handleRequest(req, res) {
     }
     const file = url.searchParams.get('file') ?? ''
     try {
-      const data = await predownloadChunkInfo(gameId, DATA_ROOT, file, msg => console.log(msg))
+      const data = await predownloadChunkInfo(gameId, DATA_ROOT, file, msg => console.log(msg), { tag: url.searchParams.get('tag') ?? '', buildId: url.searchParams.get('build_id') ?? '' })
       res.writeHead(data ? 200 : 404, { 'Content-Type': 'application/json; charset=utf-8' })
       res.end(JSON.stringify(data ?? { error: 'file not found in chunk build' }))
     }
     catch (err) {
+      if (res.destroyed) return
+      if (res.headersSent) { res.destroy(); return }
       res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' })
       res.end(JSON.stringify({ error: err.message }))
     }
@@ -966,7 +948,7 @@ async function handleRequest(req, res) {
       sendBadRequest(res)
       return
     }
-    const data = predownloadSummary(gameId, DATA_ROOT)
+    const data = await predownloadSummary(gameId, DATA_ROOT)
     res.writeHead(data ? 200 : 404, { 'Content-Type': 'application/json; charset=utf-8' })
     res.end(JSON.stringify(data ?? { error: 'no predownload data' }))
     return
@@ -980,7 +962,7 @@ async function handleRequest(req, res) {
       sendBadRequest(res)
       return
     }
-    const data = predownloadDir(gameId, DATA_ROOT, url.searchParams.get('tag') ?? '', url.searchParams.get('dir') ?? '', url.searchParams.get('q') ?? '')
+    const data = await predownloadDir(gameId, DATA_ROOT, url.searchParams.get('tag') ?? '', url.searchParams.get('dir') ?? '', url.searchParams.get('q') ?? '')
     res.writeHead(data ? 200 : 404, { 'Content-Type': 'application/json; charset=utf-8' })
     res.end(JSON.stringify(data ?? { error: 'no data' }))
     return
@@ -994,11 +976,14 @@ async function handleRequest(req, res) {
       sendBadRequest(res)
       return
     }
-    let body = {}
-    try {
-      body = JSON.parse(await readBody(req))
+    let body
+    try { body = await readBody(req) }
+    catch (err) { res.writeHead(err.statusCode ?? 400); res.end('Invalid JSON'); return }
+    if (!Object.hasOwn(body, 'files') && !Object.hasOwn(body, 'dirs')) return sendBadRequest(res)
+    if (body.build_id) {
+      const summary = await predownloadSummary(gameId, DATA_ROOT)
+      if (!summary || summary.build_id !== body.build_id) { res.writeHead(409); res.end('预下载数据已刷新'); return }
     }
-    catch { /* 空 body */ }
     const abort = new AbortController()
     res.on('close', () => abort.abort())
     res.writeHead(200, {
@@ -1012,19 +997,21 @@ async function handleRequest(req, res) {
         dirs: body.dirs ?? null,
         kinds: body.kinds ?? null,
         tag: String(body.tag ?? ''),
+        buildId: String(body.build_id ?? ''),
         // game_dir 只认真实游戏根目录; out_root 不再信任客户端 (曾可写磁盘任意目录),
         // 固定落到服务端下载根 downloads/<gameId>/
-        gameDir: sanitizeGameDir(gameId, body.game_dir),
+        gameDir: await sanitizeGameDir(gameId, body.game_dir),
         log: msg => tlog(msg),
         signal: abort.signal,
         onProgress: (p) => {
-          res.write(`${JSON.stringify({ type: 'progress', ...p })}\n`)
+          if (!res.destroyed) res.write(`${JSON.stringify({ type: 'progress', ...p })}\n`)
         },
       })
       res.write(`${JSON.stringify({ type: 'done', ...result })}\n`)
       res.end()
     }
     catch (err) {
+      if (res.destroyed) return
       if (abort.signal.aborted) {
         if (!res.headersSent) {
           res.writeHead(499, { 'Content-Type': 'application/json; charset=utf-8' })
@@ -1049,118 +1036,64 @@ async function handleRequest(req, res) {
   }
 
   // ---- 静态文件 ----
-  // 防目录穿越: 去掉前导分隔符后 normalize, 再解析
+  if (!['GET', 'HEAD'].includes(req.method)) { res.writeHead(405); res.end(); return }
   const decodedPath = safeDecode(url.pathname)
-  if (decodedPath === null) {
-    sendBadRequest(res)
+  const relative = decodedPath?.replace(/^\/+/, '')
+  if (!isSafeRelPath(relative)) return sendBadRequest(res)
+  const filePath = await existingFileWithin(DATA_ROOT, path.resolve(DATA_ROOT, relative))
+  if (!filePath) { res.writeHead(404); res.end('Not Found'); return }
+  const stat = await fs.promises.stat(filePath)
+  const ext = path.extname(filePath)
+  const etag = `"${stat.size.toString(36)}-${Math.round(stat.mtimeMs).toString(36)}"`
+  const type = MIME[ext] || 'application/octet-stream'
+  if (ext === '.json') res.setHeader('Vary', req.headers.origin ? 'Origin, Accept-Encoding' : 'Accept-Encoding')
+  if (req.headers['if-none-match'] === etag) { res.writeHead(304, { ETag: etag }); res.end(); return }
+  const range = req.headers.range
+  if (range) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(range)
+    let start = 0, end = stat.size - 1
+    if (!match || (!match[1] && !match[2])) { res.writeHead(416, { 'Content-Range': `bytes */${stat.size}` }); res.end(); return }
+    if (!match[1]) start = Math.max(0, stat.size - Number(match[2]))
+    else { start = Number(match[1]); if (match[2]) end = Math.min(end, Number(match[2])) }
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start > end || (!match[1] && Number(match[2]) === 0)) {
+      res.writeHead(416, { 'Content-Range': `bytes */${stat.size}` }); res.end(); return
+    }
+    res.writeHead(206, { 'Content-Type': type, 'Content-Range': `bytes ${start}-${end}/${stat.size}`, 'Content-Length': end - start + 1, 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-cache' })
+    if (req.method === 'HEAD') res.end()
+    else await pipeline(fs.createReadStream(filePath, { start, end }), res)
     return
   }
-  const rel = path.normalize(decodedPath).replace(/^[\\/]+/, '')
-  const filePath = path.resolve(DATA_ROOT, rel)
-  // startsWith 必须带路径分隔符, 否则同名前缀的兄弟目录 (如 pkg_version_x) 会被放行
-  if (!filePath.startsWith(DATA_ROOT + path.sep)) {
-    res.writeHead(403)
-    res.end('Forbidden')
-    return
-  }
-
-  fs.stat(filePath, (err, stat) => {
-    if (err || !stat.isFile()) {
-      res.writeHead(404)
-      res.end('Not Found')
-      return
-    }
-    const ext = path.extname(filePath)
-    console.log(`[req] ${req.method} ${url.pathname} (${stat.size} bytes, ae=${req.headers['accept-encoding'] ?? '-'})`)
-
-    // ETag (mtime+size): 前端重复拉取同一份大清单时回 304, 不再全量重传
-    const etag = `"${stat.size.toString(36)}-${Math.round(stat.mtimeMs).toString(36)}"`
-    if (req.headers['if-none-match'] === etag) {
-      res.writeHead(304, { ETag: etag })
-      res.end()
-      return
-    }
-
-    // Range 请求 (探测/断点): 返回 206 部分内容, 不走 gzip
-    const range = req.headers.range
-    if (range) {
-      const m = /bytes=(\d*)-(\d*)/.exec(range)
-      let start = m?.[1] ? Number(m[1]) : 0
-      let end = m?.[2] ? Number(m[2]) : stat.size - 1
-      if (Number.isNaN(start) || start < 0)
-        start = 0
-      if (Number.isNaN(end) || end >= stat.size)
-        end = stat.size - 1
-      if (start > end) {
-        res.writeHead(416, { 'Content-Range': `bytes */${stat.size}` })
-        res.end()
+  const acceptsGzip = (req.headers['accept-encoding'] ?? '').split(',').some(value => /^\s*gzip\s*(?:;\s*q=(?!0(?:\.0*)?\s*$)[\d.]+)?\s*$/i.test(value))
+  if (ext === '.json' && acceptsGzip && req.method === 'GET') {
+    let hit = gzipCache.get(filePath)
+    if (!hit || hit.mtimeMs !== stat.mtimeMs || hit.size !== stat.size) {
+      // 超大文件直接流式 gzip，不进入缓存，避免同时保留原文、压缩结果。
+      if (stat.size > GZIP_CACHE_MAX_BYTES) {
+        res.writeHead(200, { 'Content-Type': type, 'Content-Encoding': 'gzip', 'ETag': etag, 'Cache-Control': 'no-cache' })
+        await pipeline(fs.createReadStream(filePath), zlib.createGzip(), res)
         return
       }
-      res.writeHead(206, {
-        'Content-Type': MIME[ext] || 'application/octet-stream',
-        'Content-Range': `bytes ${start}-${end}/${stat.size}`,
-        'Content-Length': end - start + 1,
-        'Accept-Ranges': 'bytes',
-        'Cache-Control': 'no-cache',
-      })
-      fs.createReadStream(filePath, { start, end }).pipe(res)
-      return
-    }
-    res.on('finish', () => console.log(`[res] ${url.pathname} sent ${res.writableLength === 0 ? 'done' : '?'}`))
-    // JSON 响应启用 gzip (浏览器 fetch 自动解压, 大清单体积可减 7 倍)。
-    // 压缩按 mtime 缓存且异步执行: 原来每个请求都 gzipSync 同步压缩几 MB 的
-    // 清单, 压缩期间整个事件循环(含正在推流的视频)都被卡住。
-    if (ext === '.json' && (req.headers['accept-encoding'] ?? '').includes('gzip')) {
-      const gzHit = gzipCache.get(filePath)
-      if (gzHit && gzHit.mtimeMs === stat.mtimeMs && gzHit.size === stat.size) {
-        res.writeHead(200, {
-          'Content-Type': MIME[ext],
-          'Content-Length': gzHit.gz.length,
-          'Content-Encoding': 'gzip',
-          'ETag': etag,
-          'Cache-Control': 'no-cache',
-        })
-        res.end(gzHit.gz)
-        return
-      }
-      fs.readFile(filePath, (readErr, raw) => {
-        if (readErr) {
-          res.writeHead(500)
-          res.end('Read Error')
-          return
+      const raw = await fs.promises.readFile(filePath)
+      const gz = await new Promise((resolve, reject) => zlib.gzip(raw, (err, result) => err ? reject(err) : resolve(result)))
+      gzipCacheBytes -= gzipCache.get(filePath)?.gz.length ?? 0
+      gzipCache.delete(filePath)
+      hit = { mtimeMs: stat.mtimeMs, size: stat.size, gz }
+      if (gz.length <= GZIP_CACHE_MAX_BYTES) {
+        gzipCache.set(filePath, hit); gzipCacheBytes += gz.length
+        while (gzipCacheBytes > GZIP_CACHE_MAX_BYTES || gzipCache.size > 32) {
+          const oldest = gzipCache.keys().next().value
+          gzipCacheBytes -= gzipCache.get(oldest).gz.length; gzipCache.delete(oldest)
         }
-        zlib.gzip(raw, (gzErr, gz) => {
-          if (gzErr || res.destroyed) {
-            if (!res.headersSent) {
-              res.writeHead(500)
-              res.end('Gzip Error')
-            }
-            return
-          }
-          gzipCache.set(filePath, { mtimeMs: stat.mtimeMs, size: stat.size, gz })
-          if (gzipCache.size > 32) {
-            gzipCache.delete(gzipCache.keys().next().value)
-          }
-          res.writeHead(200, {
-            'Content-Type': MIME[ext],
-            'Content-Length': gz.length,
-            'Content-Encoding': 'gzip',
-            'ETag': etag,
-            'Cache-Control': 'no-cache',
-          })
-          res.end(gz)
-        })
-      })
-      return
+      }
     }
-    res.writeHead(200, {
-      'Content-Type': MIME[ext] || 'application/octet-stream',
-      'Content-Length': stat.size,
-      'ETag': etag,
-      'Cache-Control': 'no-cache',
-    })
-    fs.createReadStream(filePath).pipe(res)
-  })
+    else { gzipCache.delete(filePath); gzipCache.set(filePath, hit) }
+    res.writeHead(200, { 'Content-Type': type, 'Content-Length': hit.gz.length, 'Content-Encoding': 'gzip', ETag: etag, 'Cache-Control': 'no-cache' })
+    res.end(hit.gz)
+    return
+  }
+  res.writeHead(200, { 'Content-Type': type, 'Content-Length': stat.size, 'Accept-Ranges': 'bytes', ETag: etag, 'Cache-Control': 'no-cache' })
+  if (req.method === 'HEAD') res.end()
+  else await pipeline(fs.createReadStream(filePath), res)
 }
 
 // 兜底: handler 内部任何未捕获的 rejection 都不允许结束进程。
@@ -1168,11 +1101,10 @@ async function handleRequest(req, res) {
 // 而不是 ECONNRESET。
 const server = http.createServer((req, res) => {
   handleRequest(req, res).catch((err) => {
+    if (res.destroyed) return
     console.error('[fatal] 请求处理异常:', err)
-    if (res.headersSent)
-      res.destroy()
-    else
-      sendBadRequest(res)
+    if (res.headersSent) res.destroy()
+    else { res.writeHead(500); res.end('Internal Server Error') }
   })
 })
 
@@ -1187,9 +1119,8 @@ process.on('uncaughtException', (err) => {
 })
 
 // 仅监听回环: 该服务可经 game_dir 参数读取本机游戏文件, 不应对局域网暴露
-const HOST = argValue('--host', '127.0.0.1')
 server.listen(PORT, HOST, () => {
-  console.log(`hoyo-files 数据服务器已启动: http://${HOST}:${PORT}`)
+  console.log(`hoyo-files 数据服务器已启动: http://${HOST}:${server.address().port}`)
   console.log(`数据目录: ${DATA_ROOT}`)
   console.log('前端请设置 VITE_API_BASE=http://localhost:' + PORT)
 })

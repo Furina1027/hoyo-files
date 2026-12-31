@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { GameFileRecord, VersionEntry } from '@/types'
 import type { UsmKeyEntry } from '@/utils/usm_demux'
-import { useGameVersions } from '@/api/files'
+import { fetchChunkInfo, useGameVersions } from '@/api/files'
 import { useUsmHistory } from '@/api/usm'
 import { API_BASE, GameList } from '@/constants/core'
 import { useDownload } from '@/store/download'
@@ -548,20 +548,20 @@ function onDirectDownload(url: string, filename: string) {
 async function onChunkDownload(chunkVersion: string, entryVersion: string) {
   if (!selectedFile.value || chunkLoadingVersion.value)
     return
+  const game = gameId.value
+  const selected = selectedFile.value
+  const entry = selected.versions.find(v => v.version === entryVersion)
+  if (!entry)
+    return
   chunkLoadingVersion.value = chunkVersion
   try {
-    const res = await fetch(`${API_BASE}/chunk/${gameId.value}_${chunkVersion}.json`)
-    if (!res.ok)
-      throw new Error(`${res.status}`)
-    const json = await res.json()
-    const manifests = json.data?.manifests ?? []
-    const entry = selectedFile.value.versions.find(v => v.version === entryVersion)!
+    const { manifests } = await fetchChunkInfo(game, chunkVersion)
     const file: GameFileRecord = {
-      remoteName: selectedFile.value.path,
+      remoteName: selected.path,
       md5: entry.md5 ?? '',
       fileSize: entry.size ?? 0,
     }
-    download.addChunkFileTask(file, manifests, gameId.value, chunkVersion)
+    download.addChunkFileTask(file, manifests, game, chunkVersion)
     download.openList()
   }
   catch {}

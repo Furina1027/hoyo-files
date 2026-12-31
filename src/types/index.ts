@@ -109,6 +109,7 @@ export interface FileRecord {
 export interface ParsedChunk {
   id: string
   checksum: string
+  compressedChecksum?: string
   offset: number
   compressedSize: number
   uncompressedSize: number

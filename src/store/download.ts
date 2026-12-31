@@ -4,7 +4,8 @@ import type { UsmKeyEntry } from '@/utils/usm_demux'
 import { defineStore } from 'pinia'
 import { API_BASE } from '@/constants/core'
 import { decodeAdx, extractAdxFromUsm } from '@/utils/adx_decoder'
-import { downloadChunks } from '@/utils/chunk'
+import { chunkUrl, downloadChunks } from '@/utils/chunk'
+import { createDownloadSink, saveResponseDownload, triggerDownload } from '@/utils/downloadFile'
 import { fetchAndParseManifest } from '@/utils/manifest'
 import { injectPcmAudioToWebm } from '@/utils/mkvmux'
 import { decodeUsmToMkv, getUsmStreamDecoder } from '@/utils/usm'
@@ -24,17 +25,6 @@ const MAX_CONCURRENT = 3
 
 function makeId() {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-}
-
-function triggerDownload(filename: string, data: Uint8Array | string, mimeType: string) {
-  const blobPart = typeof data === 'string' ? data : data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer
-  const blob = new Blob([blobPart], { type: mimeType })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(url), 30000)
 }
 
 export const useDownload = defineStore('download', () => {
@@ -68,7 +58,7 @@ export const useDownload = defineStore('download', () => {
 
   function setTaskStatus(id: string, status: DownloadStatus, error?: string) {
     const task = tasks.value.find(t => t.id === id)
-    if (!task)
+    if (!task || task.status === 'cancelled')
       return
     task.status = status
     if (error !== undefined)
@@ -77,7 +67,7 @@ export const useDownload = defineStore('download', () => {
 
   function setTaskProgress(id: string, progress: number) {
     const task = tasks.value.find(t => t.id === id)
-    if (task)
+    if (task && task.status !== 'cancelled')
       task.progress = progress
   }
 
@@ -87,23 +77,23 @@ export const useDownload = defineStore('download', () => {
       return
     if (task.status === 'pending') {
       task.status = 'cancelled'
+      releaseTaskData(id)
       return
     }
-    if (task.status === 'downloading') {
-      controllers.get(id)?.abort()
-      controllers.delete(id)
+    if (controllers.has(id)) {
       task.status = 'cancelled'
-      processQueue()
+      controllers.get(id)?.abort()
     }
   }
 
   function processQueue() {
-    while (downloadingCount.value < MAX_CONCURRENT) {
+    while (controllers.size < MAX_CONCURRENT) {
       const pending = [...tasks.value].reverse().find(t => t.status === 'pending')
       if (!pending)
         break
 
       pending.status = 'downloading'
+      controllers.set(pending.id, new AbortController())
       executeTask(pending)
     }
   }
@@ -133,6 +123,12 @@ export const useDownload = defineStore('download', () => {
     manifests?: ChunkManifest[]
   }>()
 
+  function releaseTaskData(id: string) {
+    manifestTaskData.delete(id)
+    chunkTaskData.delete(id)
+    mkvExportTaskData.delete(id)
+  }
+
   async function executeTask(task: DownloadTask) {
     try {
       if (task.type === 'manifest-json') {
@@ -146,7 +142,10 @@ export const useDownload = defineStore('download', () => {
       }
     }
     catch (e) {
-      if ((e as Error).name !== 'AbortError') {
+      if (controllers.get(task.id)?.signal.aborted || (e as Error).name === 'AbortError') {
+        setTaskStatus(task.id, 'cancelled')
+      }
+      else {
         setTaskStatus(task.id, 'failed', (e as Error).message)
       }
     }
@@ -156,9 +155,7 @@ export const useDownload = defineStore('download', () => {
       // 任何自动回收。executeTask 的 finally 是唯一覆盖成功/失败/取消/abort
       // 全部出口的地方, 所以在这里统一清, 而不是散在各 run 函数的成功路径上。
       controllers.delete(task.id)
-      manifestTaskData.delete(task.id)
-      chunkTaskData.delete(task.id)
-      mkvExportTaskData.delete(task.id)
+      releaseTaskData(task.id)
       processQueue()
     }
   }
@@ -169,19 +166,19 @@ export const useDownload = defineStore('download', () => {
       throw new Error('任务数据丢失')
 
     const { manifest, gameId, version } = data
-    const url = `${manifest.manifest_download.url_prefix}/${manifest.manifest.id}`
+    const url = chunkUrl(manifest.manifest_download.url_prefix, manifest.manifest.id, manifest.manifest_download.url_suffix)
     const cacheKey = `${gameId}_${version}_${manifest.manifest.id}`
     const uncompressedSize = Number(manifest.manifest.uncompressed_size)
 
-    const controller = new AbortController()
-    controllers.set(task.id, controller)
+    const controller = controllers.get(task.id)!
 
     if (tasks.value.find(t => t.id === task.id)?.status === 'cancelled')
       return
 
     setTaskStatus(task.id, 'decompressing')
 
-    const parsed = await fetchAndParseManifest(url, cacheKey, uncompressedSize, controller.signal)
+    const parsed = await fetchAndParseManifest(url, cacheKey, uncompressedSize, controller.signal, manifest.manifest.checksum)
+    controller.signal.throwIfAborted()
 
     if (tasks.value.find(t => t.id === task.id)?.status === 'cancelled')
       return
@@ -199,14 +196,14 @@ export const useDownload = defineStore('download', () => {
       throw new Error('任务数据丢失')
 
     const { file, manifests, gameId, version } = data
-    const controller = new AbortController()
-    controllers.set(task.id, controller)
+    const controller = controllers.get(task.id)!
 
     if (tasks.value.find(t => t.id === task.id)?.status === 'cancelled')
       return
 
     let foundFile: ParsedFile | null = null
     let chunkUrlPrefix = ''
+    let chunkUrlSuffix = ''
 
     // 游戏文件基本都在 matching_field === 'game' 的 manifest 里, 排到最前
     // (排序稳定保序), 避免串行扫描时拉完上百个无关 manifest
@@ -215,12 +212,12 @@ export const useDownload = defineStore('download', () => {
     )
     for (const m of orderedManifests) {
       const cacheKey = `${gameId}_${version}_${m.manifest.id}`
-      const url = `${m.manifest_download.url_prefix}/${m.manifest.id}`
+      const url = chunkUrl(m.manifest_download.url_prefix, m.manifest.id, m.manifest_download.url_suffix)
       const uncompressedSize = Number(m.manifest.uncompressed_size)
 
       let parsed
       try {
-        parsed = await fetchAndParseManifest(url, cacheKey, uncompressedSize, controller.signal)
+        parsed = await fetchAndParseManifest(url, cacheKey, uncompressedSize, controller.signal, m.manifest.checksum)
       }
       catch (e) {
         if ((e as Error).name === 'AbortError' || e instanceof TypeError)
@@ -232,6 +229,7 @@ export const useDownload = defineStore('download', () => {
       if (match) {
         foundFile = match
         chunkUrlPrefix = m.chunk_download.url_prefix
+        chunkUrlSuffix = m.chunk_download.url_suffix
         break
       }
 
@@ -247,31 +245,27 @@ export const useDownload = defineStore('download', () => {
       return
 
     const chunks = [...foundFile.chunks].sort((a, b) => a.offset - b.offset)
-    const buffers: Uint8Array[] = []
+    if (foundFile.size !== file.fileSize || (file.md5 && foundFile.checksum && file.md5.toLowerCase() !== foundFile.checksum.toLowerCase()))
+      throw new Error('Chunk 清单与所选文件版本不匹配')
 
     setTaskStatus(task.id, 'downloading')
     setTaskProgress(task.id, 0)
 
-    await downloadChunks(chunks, chunkUrlPrefix, controller.signal, (decompressed, i, total) => {
-      buffers.push(decompressed)
-      setTaskProgress(task.id, Math.round(((i + 1) / total) * 90))
-    })
-
-    if (tasks.value.find(t => t.id === task.id)?.status === 'cancelled')
-      return
-
-    setTaskStatus(task.id, 'merging')
-
-    const totalSize = buffers.reduce((s, b) => s + b.length, 0)
-    const merged = new Uint8Array(totalSize)
-    let offset = 0
-    for (const buf of buffers) {
-      merged.set(buf, offset)
-      offset += buf.length
-    }
-
     const filename = file.remoteName.slice(file.remoteName.lastIndexOf('/') + 1)
-    triggerDownload(filename, merged, 'application/octet-stream')
+    const sink = await createDownloadSink(filename, 'application/octet-stream', foundFile.size)
+    try {
+      await downloadChunks(chunks, chunkUrlPrefix, controller.signal, async (bytes, i, total) => {
+        await sink.write(bytes)
+        setTaskProgress(task.id, Math.round(((i + 1) / total) * 90))
+      }, { size: foundFile.size, checksum: foundFile.checksum || file.md5, urlSuffix: chunkUrlSuffix })
+      controller.signal.throwIfAborted()
+      setTaskStatus(task.id, 'merging')
+      await sink.finish(controller.signal)
+    }
+    catch (error) {
+      await sink.abort()
+      throw error
+    }
 
     setTaskStatus(task.id, 'success')
     setTaskProgress(task.id, 100)
@@ -311,15 +305,30 @@ export const useDownload = defineStore('download', () => {
     const total = Number(res.headers.get('Content-Length') ?? 0)
     const reader = res.body!.getReader()
     const buffers: Uint8Array[] = []
+    const preallocated = total > 0 ? new Uint8Array(total) : null
     let received = 0
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done)
-        break
-      buffers.push(value)
-      received += value.byteLength
-      if (total > 0)
-        onProgress(Math.min(95, Math.round((received / total) * 95)))
+    try {
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done)
+          break
+        if (preallocated)
+          preallocated.set(value, received)
+        else
+          buffers.push(value)
+        received += value.byteLength
+        if (total > 0)
+          onProgress(Math.min(95, Math.round((received / total) * 95)))
+      }
+    }
+    finally {
+      await reader.cancel().catch(() => {})
+      reader.releaseLock()
+    }
+    if (preallocated) {
+      if (received !== total)
+        throw new Error('USM 大小不匹配')
+      return preallocated
     }
     const totalSize = buffers.reduce((s, b) => s + b.length, 0)
     const out = new Uint8Array(totalSize)
@@ -337,8 +346,7 @@ export const useDownload = defineStore('download', () => {
       throw new Error('任务数据丢失')
 
     const { filename, filePath, keyEntry, gameId, audioCodec } = data
-    const controller = new AbortController()
-    controllers.set(task.id, controller)
+    const controller = controllers.get(task.id)!
     const { signal } = controller
 
     if (tasks.value.find(t => t.id === task.id)?.status === 'cancelled')
@@ -366,6 +374,7 @@ export const useDownload = defineStore('download', () => {
         fmt = ((await detectRes.json()) as { format?: string }).format ?? null
     }
     catch { /* 按未知格式走 VP9 分支 */ }
+    signal.throwIfAborted()
 
     setTaskStatus(task.id, 'downloading')
     setTaskProgress(task.id, 0)
@@ -382,10 +391,7 @@ export const useDownload = defineStore('download', () => {
         const text = await res.text().catch(() => '')
         throw new Error(text.replace(/^USM 转换失败:\s*/, '') || `HTTP ${res.status}`)
       }
-      const bytes = await streamResponseWithProgress(res, pct => setTaskProgress(task.id, pct))
-      setTaskStatus(task.id, 'merging')
-      setTaskProgress(task.id, 99)
-      triggerDownload(`${baseName}.mp4`, bytes, 'video/mp4')
+      await saveResponseDownload(res, `${baseName}.mp4`, 'video/mp4', signal, pct => setTaskProgress(task.id, pct))
     }
     else if (fmt === 'vp9' && gameId === 'hk4e' && (typeof keyEntry === 'object' || reunion67Alias)) {
       const t = tasks.value.find(x => x.id === task.id)
@@ -400,10 +406,7 @@ export const useDownload = defineStore('download', () => {
         const text = await res.text().catch(() => '')
         throw new Error(text.replace(/^USM 转换失败:\s*/, '') || `HTTP ${res.status}`)
       }
-      const bytes = await streamResponseWithProgress(res, pct => setTaskProgress(task.id, pct))
-      setTaskStatus(task.id, 'merging')
-      setTaskProgress(task.id, 99)
-      triggerDownload(`${baseName}.mkv`, bytes, 'video/x-matroska')
+      await saveResponseDownload(res, `${baseName}.mkv`, 'video/x-matroska', signal, pct => setTaskProgress(task.id, pct))
     }
     else if (fmt === 'vp9' && typeof keyEntry === 'object') {
       // 绝区零 3.3 method2: VP9 + AES 只能由服务器解密后封装; USM 内无音轨
@@ -418,10 +421,7 @@ export const useDownload = defineStore('download', () => {
         const text = await res.text().catch(() => '')
         throw new Error(text.replace(/^USM 转换失败:\s*/, '') || `HTTP ${res.status}`)
       }
-      const bytes = await streamResponseWithProgress(res, pct => setTaskProgress(task.id, pct))
-      setTaskStatus(task.id, 'merging')
-      setTaskProgress(task.id, 99)
-      triggerDownload(`${baseName}.webm`, bytes, 'video/webm')
+      await saveResponseDownload(res, `${baseName}.webm`, 'video/webm', signal, pct => setTaskProgress(task.id, pct))
     }
     else if (fmt === 'h264') {
       const t = tasks.value.find(x => x.id === task.id)
@@ -441,16 +441,14 @@ export const useDownload = defineStore('download', () => {
         const text = await res.text().catch(() => '')
         throw new Error(text.replace(/^USM 转换失败:\s*/, '') || `HTTP ${res.status}`)
       }
-      const bytes = await streamResponseWithProgress(res, pct => setTaskProgress(task.id, pct))
-      setTaskStatus(task.id, 'merging')
-      setTaskProgress(task.id, 99)
-      triggerDownload(`${baseName}.${ext}`, bytes, useMkv ? 'video/x-matroska' : 'video/mp4')
+      await saveResponseDownload(res, `${baseName}.${ext}`, useMkv ? 'video/x-matroska' : 'video/mp4', signal, pct => setTaskProgress(task.id, pct))
     }
     else {
       const res = await fetch(`${API_BASE}/api/usm-proxy?${params}`, { signal })
       if (!res.ok)
         throw new Error(`USM 下载失败: HTTP ${res.status}`)
       const usmBytes = await streamResponseWithProgress(res, pct => setTaskProgress(task.id, pct))
+      signal.throwIfAborted()
       setTaskStatus(task.id, 'merging')
       setTaskProgress(task.id, 85)
 
@@ -463,9 +461,11 @@ export const useDownload = defineStore('download', () => {
       // (崩铁: 音频非 HCA 兼容 → 降级后注入 ADX 音频 / 绝区零: USM 内无音轨)
       try {
         const mkvData = await decodeUsmToMkv(usmBytes, keyHex, data.chIndex ?? undefined)
+        signal.throwIfAborted()
         triggerDownload(`${baseName}.mkv`, mkvData, 'video/x-matroska')
       }
       catch (mkvErr) {
+        signal.throwIfAborted()
         const msg = typeof mkvErr === 'string' ? mkvErr : ((mkvErr as Error)?.message ?? String(mkvErr))
         console.warn(`[usm-export] MKV 导出降级: ${msg}`)
         const t = tasks.value.find(x => x.id === task.id)
@@ -479,8 +479,7 @@ export const useDownload = defineStore('download', () => {
         // 实例。getUsmStreamDecoder 每次都 new, 不共享, 所以这里独占释放安全。
         try {
           for (let off = 0; off < usmBytes.length; off += PUSH_SIZE) {
-            if (signal.aborted)
-              return
+            signal.throwIfAborted()
             const r = dec.push(usmBytes.subarray(off, off + PUSH_SIZE)) as {
               init_segment?: Uint8Array
               clusters?: Uint8Array[]
@@ -524,6 +523,7 @@ export const useDownload = defineStore('download', () => {
             console.warn(`[usm-export] ADX 音频注入失败, 保留纯视频: ${(audioErr as Error)?.message ?? String(audioErr)}`)
           }
         }
+        signal.throwIfAborted()
         triggerDownload(`${baseName}.${ext}`, output, mime)
       }
     }

@@ -1,4 +1,6 @@
 import type { ParsedManifest } from '@/types'
+import { md5 } from '@noble/hashes/legacy.js'
+import { bytesToHex } from '@noble/hashes/utils.js'
 import protobuf from 'protobufjs/light'
 import { ZSTDDecoder } from 'zstddec'
 import { getManifest, setManifest } from './idb'
@@ -9,9 +11,10 @@ root.add(
   new protobuf.Type('Chunk')
     .add(new protobuf.Field('id', 1, 'string'))
     .add(new protobuf.Field('checksum', 2, 'string'))
-    .add(new protobuf.Field('offset', 3, 'int32'))
-    .add(new protobuf.Field('compressedSize', 4, 'int32'))
-    .add(new protobuf.Field('uncompressedSize', 5, 'int32')),
+    .add(new protobuf.Field('offset', 3, 'int64'))
+    .add(new protobuf.Field('compressedSize', 4, 'int64'))
+    .add(new protobuf.Field('uncompressedSize', 5, 'int64'))
+    .add(new protobuf.Field('compressedChecksum', 7, 'string')),
 )
 
 root.add(
@@ -19,7 +22,7 @@ root.add(
     .add(new protobuf.Field('path', 1, 'string'))
     .add(new protobuf.Field('chunks', 2, 'Chunk', 'repeated'))
     .add(new protobuf.Field('isFolder', 3, 'bool'))
-    .add(new protobuf.Field('size', 4, 'int32'))
+    .add(new protobuf.Field('size', 4, 'int64'))
     .add(new protobuf.Field('checksum', 5, 'string')),
 )
 
@@ -30,19 +33,24 @@ root.add(
 
 const ManifestMsg = root.lookupType('Manifest')
 
-let zstdDecoder: ZSTDDecoder | null = null
+let zstdDecoder: Promise<ZSTDDecoder> | null = null
 
 async function getDecoder(): Promise<ZSTDDecoder> {
   if (!zstdDecoder) {
-    zstdDecoder = new ZSTDDecoder()
-    await zstdDecoder.init()
+    const decoder = new ZSTDDecoder()
+    zstdDecoder = decoder.init().then(() => decoder).catch((error) => {
+      zstdDecoder = null
+      throw error
+    })
   }
   return zstdDecoder
 }
 
-export async function parseManifestBinary(data: Uint8Array, uncompressedSize: number): Promise<ParsedManifest> {
-  const dec = await getDecoder()
-  const decompressed = dec.decode(data, uncompressedSize)
+export async function parseManifestBinary(data: Uint8Array, uncompressedSize: number, checksum?: string): Promise<ParsedManifest> {
+  const compressed = data[0] === 0x28 && data[1] === 0xB5 && data[2] === 0x2F && data[3] === 0xFD
+  const decompressed = compressed ? (await getDecoder()).decode(data, uncompressedSize) : data
+  if (decompressed.length !== uncompressedSize || (checksum && bytesToHex(md5(decompressed)) !== checksum.toLowerCase()))
+    throw new Error('Manifest 大小或 MD5 校验失败')
   const msg = ManifestMsg.decode(decompressed)
   return ManifestMsg.toObject(msg, {
     longs: Number,
@@ -57,8 +65,12 @@ export async function fetchAndParseManifest(
   cacheKey: string,
   uncompressedSize: number,
   signal?: AbortSignal,
+  checksum?: string,
 ): Promise<ParsedManifest> {
+  signal?.throwIfAborted()
+  cacheKey = `v2:${checksum ?? ''}:${cacheKey}`
   const cached = await getManifest(cacheKey)
+  signal?.throwIfAborted()
   if (cached)
     return cached
 
@@ -67,7 +79,8 @@ export async function fetchAndParseManifest(
     throw new Error(`Manifest 下载失败：${res.status}`)
 
   const buffer = await res.arrayBuffer()
-  const parsed = await parseManifestBinary(new Uint8Array(buffer), uncompressedSize)
+  const parsed = await parseManifestBinary(new Uint8Array(buffer), uncompressedSize, checksum)
+  signal?.throwIfAborted()
 
   // 大小用未压缩字节数估算即可。原来 JSON.stringify 整个 parsed 只为估个大小,
   // 几十 MB 的清单 stringify 一次要几百 ms, 而这里每次缓存新 manifest 都会发生。

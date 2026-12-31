@@ -176,7 +176,7 @@ export function splitAnnexB(data: Uint8Array): Uint8Array[] {
 }
 
 export function nalType(nal: Uint8Array): number {
-  return nal[0] & 0x1f
+  return nal[0] & 0x1F
 }
 
 /** 按 AUD 切帧: 返回每个 access unit 的 NAL 组 (含 SPS/PPS/SEI) */
@@ -190,7 +190,7 @@ export function framesFromNalus(nalus: Uint8Array[]): Uint8Array[][] {
         frames.push(cur)
       cur = []
     }
-    if (t >= 1 && t <= 5 || t === 6 || t === 7 || t === 8)
+    if ((t >= 1 && t <= 5) || t === 6 || t === 7 || t === 8)
       cur.push(nal)
   }
   if (cur.length)
@@ -210,14 +210,14 @@ export function makeAvcC(sps: Uint8Array, pps: Uint8Array): Uint8Array {
   arr[1] = sps[1]
   arr[2] = sps[2]
   arr[3] = sps[3]
-  arr[4] = 0xff
-  arr[5] = 0xe1
-  arr[6] = (sps.length >> 8) & 0xff
-  arr[7] = sps.length & 0xff
+  arr[4] = 0xFF
+  arr[5] = 0xE1
+  arr[6] = (sps.length >> 8) & 0xFF
+  arr[7] = sps.length & 0xFF
   arr.set(sps, 8)
   arr[8 + sps.length] = 1
-  arr[9 + sps.length] = (pps.length >> 8) & 0xff
-  arr[10 + sps.length] = pps.length & 0xff
+  arr[9 + sps.length] = (pps.length >> 8) & 0xFF
+  arr[10 + sps.length] = pps.length & 0xFF
   arr.set(pps, 11 + sps.length)
   return arr
 }
@@ -341,7 +341,7 @@ export function annexbToMp4(h264: Uint8Array, fallbackFps = 30, fpsOverride = 0)
     new DataView(pre.buffer).setUint32(32, 0x00480000)
     new DataView(pre.buffer).setUint16(40, 1)
     new DataView(pre.buffer).setUint16(74, 24)
-    new DataView(pre.buffer).setUint16(76, 0xffff)
+    new DataView(pre.buffer).setUint16(76, 0xFFFF)
     return box('avc1', pre, box('avcC', avcC))
   })()
 
@@ -355,7 +355,7 @@ export function annexbToMp4(h264: Uint8Array, fallbackFps = 30, fpsOverride = 0)
   const vmhd = fullBox('vmhd', 0, 0, u16(1), u16(0), u16(0), u16(0))
   const dinf = box('dinf', fullBox('dref', 0, 0, u32(1), fullBox('url ', 0, 1)))
   const minf = box('minf', vmhd, dinf, stbl)
-  const mdhd = fullBox('mdhd', 0, 0, u32(0), u32(0), u32(timescale), u32(frames.length * frameDuration), u16(0x55c4))
+  const mdhd = fullBox('mdhd', 0, 0, u32(0), u32(0), u32(timescale), u32(frames.length * frameDuration), u16(0x55C4))
   const hdlr = fullBox('hdlr', 0, 0, u32(0), boxStr('vide'), u32(0), u32(0), u32(0))
   const mdia = box('mdia', mdhd, hdlr, minf)
   const tkhd = fullBox('tkhd', 0, 0x7, u32(0), u32(0), u32(0), u32(0), u32(frames.length * frameDuration), u32(timescale), u16(0), u16(0), u16(0), u16(0), matrix(), u32(spsInfo.width << 16), u32(spsInfo.height << 16))
