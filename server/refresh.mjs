@@ -1155,20 +1155,24 @@ async function sliceEntryCached(entry, bundleCacheDir, bundleFileMap) {
  * files 与 dirs 同时给出时取并集。
  * modified 文件需要 gameDir (游戏安装目录) 中的原文件。
  */
-export async function downloadPredownloadFiles(gameId, dataDir, { files = null, dirs = null, kinds = null, gameDir = null, outRoot = null, log = () => {}, signal = null, onProgress = null } = {}) {
+export async function downloadPredownloadFiles(gameId, dataDir, { files = null, dirs = null, kinds = null, tag = '', gameDir = null, outRoot = null, log = () => {}, signal = null, onProgress = null } = {}) {
   const payloadPath = path.join(dataDir, 'predownload', `${gameId}.json`)
   if (!fs.existsSync(payloadPath))
     throw new Error(`${gameId} 没有预下载数据`)
   const payload = JSON.parse(fs.readFileSync(payloadPath, 'utf-8'))
 
-  // 合并所有 tag 的 added/modified (按文件去重, 后出现的覆盖)
+  // 只取指定基准 tag 的 added/modified (与预下载页当前浏览的 tag 一致);
+  // 未指定时回退到最新基准 tag (与前端 sortedTags[0] 一致), 绝不跨 tag 合并覆盖。
+  const orderedTags = [...(payload.tags ?? [])].sort((a, b) => compareVersions(b, a))
+  const useTag = tag && payload.diffs?.[tag] ? tag : orderedTags[0]
+  const tagDiff = useTag ? payload.diffs?.[useTag] : null
+  if (!tagDiff?.entries)
+    throw new Error(`${gameId} 没有可用的预下载基准 tag 差异数据`)
   const wanted = new Map()
-  for (const tag of payload.tags ?? []) {
-    for (const e of payload.diffs[tag]?.entries?.added ?? [])
-      wanted.set(e.file, { ...e, kind: 'added' })
-    for (const e of payload.diffs[tag]?.entries?.modified ?? [])
-      wanted.set(e.file, { ...e, kind: 'modified' })
-  }
+  for (const e of tagDiff.entries.added ?? [])
+    wanted.set(e.file, { ...e, kind: 'added' })
+  for (const e of tagDiff.entries.modified ?? [])
+    wanted.set(e.file, { ...e, kind: 'modified' })
   const fileSet = files ? new Set(files) : null
   const dirPrefixes = dirs && dirs.length ? dirs.map(d => (d ? `${d}/` : '')) : null
   const kindSet = kinds ? new Set(String(kinds).split(',').map(s => s.trim()).filter(Boolean)) : null

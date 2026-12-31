@@ -18,7 +18,7 @@ import zlib from 'node:zlib'
 import { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 
-import { assembleUsmFromChunks, detectUsmBytes, detectUsmFormat, downloadPredownloadFiles, gameStatus, predownloadChunkInfo, predownloadDir, predownloadSummary, readJsonCached, refreshGame, updateUsmHistory, usmBytesToMkv, usmBytesToMp4, usmBytesToWebm, usmToMp4 } from './refresh.mjs'
+import { assembleUsmFromChunks, detectUsmBytes, detectUsmFormat, downloadPredownloadFiles, gameStatus, GAMES, predownloadChunkInfo, predownloadDir, predownloadSummary, readJsonCached, refreshGame, updateUsmHistory, usmBytesToMkv, usmBytesToMp4, usmBytesToWebm, usmToMp4 } from './refresh.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -54,6 +54,89 @@ const GAME_NAMES = {
   hk4e: '原神',
   nap: '绝区零',
   hyg: '星布谷地',
+}
+
+// ---- 入口安全校验 ----
+// 本服务绑定回环, 但能读游戏目录、写下载目录, 一旦 CORS 放开 '*' 任何网页都能
+// 直接调用全部 API。因此所有来自客户端的路径类参数都必须过白名单/清洗:
+//   1) Origin 只放行回环来源 (vite dev / 本机自访问), 其余 403;
+//   2) 直链 url 参数只接受官方 CDN 域名 (否则等于开放 SSRF: usm-proxy 会把
+//      上游响应原样回传, 可借本机读内网/云元数据);
+//   3) game_dir 必须包含对应游戏的 *_Data 目录, USM 相对路径逐段拒绝 '..';
+//   4) game/gameId 只认 GAMES 白名单 (route 参数经 safeDecode 可解出 '../')。
+
+/** 官方 CDN 域名后缀 (数据源 autopatchcn.*, 新游戏/海外域在 .hoyoverse.com / .mihoyo.com 下) */
+const CDN_SUFFIXES = [
+  'yuanshen.com',
+  'bhsr.com',
+  'juequling.com',
+  'bh3.com',
+  'hygxbgd.com',
+  'hoyoverse.com',
+  'mihoyo.com',
+]
+
+/** 回环来源才放行: vite dev (localhost/127.0.0.1 任意端口) 与无 Origin 的请求 (地址栏/curl/同源) */
+function originAllowed(req) {
+  const origin = req.headers.origin
+  if (!origin)
+    return true
+  try {
+    const { hostname } = new URL(origin)
+    return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]'
+  }
+  catch {
+    return false
+  }
+}
+
+/** 直链白名单: 仅 https + 官方 CDN 域; 不合法返回 '' (调用方跳过直链, 走 chunk 组装回退) */
+function safeDirectUrl(raw) {
+  try {
+    const u = new URL(String(raw))
+    const host = u.hostname
+    if (u.protocol !== 'https:' || !CDN_SUFFIXES.some(s => host === s || host.endsWith(`.${s}`)))
+      return ''
+    return String(raw)
+  }
+  catch {
+    return ''
+  }
+}
+
+/** game_dir 必须是对应游戏的安装根目录 (含 *_Data), 否则视为无效, 回退内置 GAME_DIRS */
+const GAME_ROOT_MARKER = {
+  hk4e: 'YuanShen_Data',
+  hkrpg: 'StarRail_Data',
+  nap: 'ZenlessZoneZero_Data',
+  hyg: 'PetitPlanet_Data',
+}
+
+function sanitizeGameDir(game, raw) {
+  const dir = String(raw ?? '').trim()
+  if (!dir)
+    return null
+  const marker = GAME_ROOT_MARKER[game]
+  // 仅接受盘符绝对路径 (拒绝 UNC, 避免借服务探测网络共享)
+  if (!marker || !/^[a-zA-Z]:[\\/]/.test(dir))
+    return null
+  try {
+    return fs.statSync(path.join(dir, marker)).isDirectory() ? dir : null
+  }
+  catch {
+    return null
+  }
+}
+
+/** game/gameId 只认 GAMES 白名单; 未知返回 '' */
+function knownGameId(raw) {
+  const id = String(raw ?? '')
+  return Object.hasOwn(GAMES, id) ? id : ''
+}
+
+/** 视频根内的相对路径: 逐段拒绝 '..' 与盘符段, 防止借精确命中分支穿越视频根读任意文件 */
+function isSafeRelPath(rel) {
+  return !rel.split(/[\\/]/).some(seg => seg === '..' || /^[a-zA-Z]:$/.test(seg))
 }
 
 // 67_test 在 7.1 已无法正常播放，但资源结构与历史 67 相同。
@@ -214,6 +297,9 @@ async function locateLocalUsm(game, file, customRoot = null) {
   if (!base.toLowerCase().endsWith('.usm'))
     return null
   const rel = relWithinVideoRoots(norm, dirs)
+  // rel 来自请求, 含 '..' 即可在精确命中分支拼出视频根之外的任意路径, 直接拒掉
+  if (rel !== null && !isSafeRelPath(rel))
+    return null
   const relLow = rel ? rel.toLowerCase() : null
   const hit = (p, sub, how) => ({ path: p, root: sub, kind: localRootKind(sub), how })
 
@@ -398,10 +484,20 @@ function sendBadRequest(res) {
 }
 
 async function handleRequest(req, res) {
-  // 本地开发: 允许跨域 (vite dev server 不同端口)
-  res.setHeader('Access-Control-Allow-Origin', '*')
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
+  // 仅放行回环 Origin: 外部网站发出的跨域请求一律 403, 防止被任意网页 drive-by 调用
+  // (无 Origin = 地址栏导航 / curl / 同源请求, 照常放行)
+  if (!originAllowed(req)) {
+    res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' })
+    res.end('Forbidden')
+    return
+  }
+  const origin = req.headers.origin
+  if (origin) {
+    res.setHeader('Access-Control-Allow-Origin', origin)
+    res.setHeader('Vary', 'Origin')
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
+  }
   if (req.method === 'OPTIONS') {
     res.writeHead(204)
     res.end()
@@ -431,8 +527,8 @@ async function handleRequest(req, res) {
       body = JSON.parse((await readBody(req)) || '{}')
     }
     catch { /* 非法 body 视为空 */ }
-    const game = body.game ?? ''
-    const gameDir = body.game_dir ?? null
+    const game = knownGameId(body.game)
+    const gameDir = sanitizeGameDir(game, body.game_dir)
     const files = Array.isArray(body.files) ? body.files : []
     try {
       const found = {}
@@ -467,12 +563,13 @@ async function handleRequest(req, res) {
 
   // ---- API: USM 格式探测 (直链失败自动回退 chunk 组装; 避开浏览器外网/大响应限制) ----
   if (url.pathname === '/api/usm-detect' && req.method === 'GET') {
-    const game = url.searchParams.get('game') ?? ''
+    const game = knownGameId(url.searchParams.get('game'))
     const request = resolveUsmBackendRequest(game, url.searchParams.get('file') ?? '', url.searchParams.get('version') ?? '')
     const file = request.file
     const version = request.version
-    const target = request.aliased ? '' : url.searchParams.get('url') ?? ''
-    const gameDir = url.searchParams.get('game_dir') ?? null
+    // 直链只接受官方 CDN 域 (SSRF 防护); 非法值置空, 后续走 chunk 组装回退
+    const target = request.aliased ? '' : safeDirectUrl(url.searchParams.get('url') ?? '')
+    const gameDir = sanitizeGameDir(game, url.searchParams.get('game_dir'))
     try {
       let format = null
       const localUsmHead = await fetchLocalUsmHead(game, file, msg => tlog(msg), gameDir)
@@ -513,18 +610,19 @@ async function handleRequest(req, res) {
 
   // ---- API: USM → MP4 输出 (浏览器 <video> 直接加载; 直链失败自动回退 chunk 组装) ----
   if (url.pathname === '/api/usm-mp4' && req.method === 'GET') {
-    const game = url.searchParams.get('game') ?? ''
+    const game = knownGameId(url.searchParams.get('game'))
     const request = resolveUsmBackendRequest(game, url.searchParams.get('file') ?? '', url.searchParams.get('version') ?? '')
     const file = request.file
     const version = request.version
-    const gameDir = url.searchParams.get('game_dir') ?? null
-    let target = request.aliased ? '' : url.searchParams.get('url') ?? ''
+    const gameDir = sanitizeGameDir(game, url.searchParams.get('game_dir'))
+    // 直链只接受官方 CDN 域 (SSRF 防护); 非法值置空, 后续走 chunk 组装回退
+    let target = request.aliased ? '' : safeDirectUrl(url.searchParams.get('url') ?? '')
     // 支持按 游戏+文件+版本 拼直链 (兼容旧调用)
     if (!target && version) {
       const versions = readJsonCached(path.join(DATA_ROOT, `${game}_versions.json`))
       const base = versions?.[version]?.decompressed_path
       if (base)
-        target = `${base.replace(/\/+$/, '')}/${file}`
+        target = safeDirectUrl(`${base.replace(/\/+$/, '')}/${file}`)
     }
     try {
       let mp4 = null
@@ -561,7 +659,7 @@ async function handleRequest(req, res) {
 
   // ---- API: USM → MKV 输出 (H.264 视频 + ADX 音频, 崩铁导出用; 直链失败自动回退 chunk 组装) ----
   if (url.pathname === '/api/usm-mkv' && req.method === 'GET') {
-    const game = url.searchParams.get('game') ?? ''
+    const game = knownGameId(url.searchParams.get('game'))
     const request = resolveUsmBackendRequest(game, url.searchParams.get('file') ?? '', url.searchParams.get('version') ?? '')
     const file = request.file
     const version = request.version
@@ -569,13 +667,14 @@ async function handleRequest(req, res) {
     const parsedCh = rawCh == null || rawCh === '' ? null : Number(rawCh)
     const chIndex = Number.isInteger(parsedCh) && parsedCh >= 0 ? parsedCh : null
     const audioCodec = url.searchParams.get('acodec') === 'aac' ? 'aac' : 'flac'
-    const gameDir = url.searchParams.get('game_dir') ?? null
-    let target = request.aliased ? '' : url.searchParams.get('url') ?? ''
+    const gameDir = sanitizeGameDir(game, url.searchParams.get('game_dir'))
+    // 直链只接受官方 CDN 域 (SSRF 防护); 非法值置空, 后续走 chunk 组装回退
+    let target = request.aliased ? '' : safeDirectUrl(url.searchParams.get('url') ?? '')
     if (!target && version) {
       const versions = readJsonCached(path.join(DATA_ROOT, `${game}_versions.json`))
       const base = versions?.[version]?.decompressed_path
       if (base)
-        target = `${base.replace(/\/+$/, '')}/${file}`
+        target = safeDirectUrl(`${base.replace(/\/+$/, '')}/${file}`)
     }
     try {
       // usmBytesToMkv 返回分段数组 (EBML 头/Segment/各 Cluster), 拼接动作交给
@@ -625,7 +724,7 @@ async function handleRequest(req, res) {
   }
 
   if (url.pathname === '/api/usm-webm' && req.method === 'GET') {
-    const game = url.searchParams.get('game') ?? ''
+    const game = knownGameId(url.searchParams.get('game'))
     const request = resolveUsmBackendRequest(game, url.searchParams.get('file') ?? '', url.searchParams.get('version') ?? '')
     const file = request.file
     const version = request.version
@@ -633,13 +732,14 @@ async function handleRequest(req, res) {
     const parsedCh = rawCh == null || rawCh === '' ? null : Number(rawCh)
     const chIndex = Number.isInteger(parsedCh) && parsedCh >= 0 ? parsedCh : null
     const includeAudio = url.searchParams.get('audio') !== '0'
-    const gameDir = url.searchParams.get('game_dir') ?? null
-    let target = request.aliased ? '' : url.searchParams.get('url') ?? ''
+    const gameDir = sanitizeGameDir(game, url.searchParams.get('game_dir'))
+    // 直链只接受官方 CDN 域 (SSRF 防护); 非法值置空, 后续走 chunk 组装回退
+    let target = request.aliased ? '' : safeDirectUrl(url.searchParams.get('url') ?? '')
     if (!target && version) {
       const versions = readJsonCached(path.join(DATA_ROOT, `${game}_versions.json`))
       const base = versions?.[version]?.decompressed_path
       if (base)
-        target = `${base.replace(/\/+$/, '')}/${file}`
+        target = safeDirectUrl(`${base.replace(/\/+$/, '')}/${file}`)
     }
     try {
       let webm = null
@@ -680,12 +780,13 @@ async function handleRequest(req, res) {
 
   // ---- API: USM 原始文件代理 (VP9 流式解码由浏览器 fetch 全量 USM; 直链失败自动回退 chunk 组装) ----
   if (url.pathname === '/api/usm-proxy' && req.method === 'GET') {
-    const game = url.searchParams.get('game') ?? ''
+    const game = knownGameId(url.searchParams.get('game'))
     const request = resolveUsmBackendRequest(game, url.searchParams.get('file') ?? '', url.searchParams.get('version') ?? '')
     const file = request.file
     const version = request.version
-    const target = request.aliased ? '' : url.searchParams.get('url') ?? ''
-    const gameDir = url.searchParams.get('game_dir') ?? null
+    // 直链只接受官方 CDN 域 (SSRF 防护); 非法值置空, 后续走 chunk 组装回退
+    const target = request.aliased ? '' : safeDirectUrl(url.searchParams.get('url') ?? '')
+    const gameDir = sanitizeGameDir(game, url.searchParams.get('game_dir'))
     const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36'
     try {
       // 本地游戏文件优先（Persistent 副本的 nonce/audioKey 与 CDN 基线不同）
@@ -799,8 +900,8 @@ async function handleRequest(req, res) {
   // ---- API: 刷新指定游戏数据 ----
   const refreshMatch = url.pathname.match(/^\/api\/refresh\/([^/]+)$/)
   if (refreshMatch && req.method === 'POST') {
-    const gameId = safeDecode(refreshMatch[1])
-    if (gameId === null) {
+    const gameId = knownGameId(safeDecode(refreshMatch[1]))
+    if (!gameId) {
       sendBadRequest(res)
       return
     }
@@ -819,8 +920,8 @@ async function handleRequest(req, res) {
   // ---- API: 更新 USM 文件历史 (对比当前版本 vs 上一个版本的 pkg_version 清单) ----
   const usmRefreshMatch = url.pathname.match(/^\/api\/refresh-usm-history\/([^/]+)$/)
   if (usmRefreshMatch && req.method === 'POST') {
-    const gameId = safeDecode(usmRefreshMatch[1])
-    if (gameId === null) {
+    const gameId = knownGameId(safeDecode(usmRefreshMatch[1]))
+    if (!gameId) {
       sendBadRequest(res)
       return
     }
@@ -839,8 +940,8 @@ async function handleRequest(req, res) {
   // ---- API: 预下载单文件 chunk 直下信息 (浏览器端下载) ----
   const ciMatch = url.pathname.match(/^\/api\/predownload-chunkinfo\/([^/]+)$/)
   if (ciMatch && req.method === 'GET') {
-    const gameId = safeDecode(ciMatch[1])
-    if (gameId === null) {
+    const gameId = knownGameId(safeDecode(ciMatch[1]))
+    if (!gameId) {
       sendBadRequest(res)
       return
     }
@@ -860,8 +961,8 @@ async function handleRequest(req, res) {
   // ---- API: 预下载汇总 (小响应, 含各 tag 统计) ----
   const sumMatch = url.pathname.match(/^\/api\/predownload-summary\/([^/]+)$/)
   if (sumMatch && req.method === 'GET') {
-    const gameId = safeDecode(sumMatch[1])
-    if (gameId === null) {
+    const gameId = knownGameId(safeDecode(sumMatch[1]))
+    if (!gameId) {
       sendBadRequest(res)
       return
     }
@@ -874,8 +975,8 @@ async function handleRequest(req, res) {
   // ---- API: 预下载目录浏览 (按需加载, 每次响应都很小) ----
   const dirMatch = url.pathname.match(/^\/api\/predownload\/([^/]+)$/)
   if (dirMatch && req.method === 'GET') {
-    const gameId = safeDecode(dirMatch[1])
-    if (gameId === null) {
+    const gameId = knownGameId(safeDecode(dirMatch[1]))
+    if (!gameId) {
       sendBadRequest(res)
       return
     }
@@ -888,8 +989,8 @@ async function handleRequest(req, res) {
   // ---- API: 预下载文件下载 (NDJSON 流式: 每完成一个文件推一行进度, 最后一行是结果) ----
   const dlMatch = url.pathname.match(/^\/api\/predownload-download\/([^/]+)$/)
   if (dlMatch && req.method === 'POST') {
-    const gameId = safeDecode(dlMatch[1])
-    if (gameId === null) {
+    const gameId = knownGameId(safeDecode(dlMatch[1]))
+    if (!gameId) {
       sendBadRequest(res)
       return
     }
@@ -910,8 +1011,10 @@ async function handleRequest(req, res) {
         files: body.files ?? null,
         dirs: body.dirs ?? null,
         kinds: body.kinds ?? null,
-        gameDir: body.game_dir || null,
-        outRoot: body.out_root || null,
+        tag: String(body.tag ?? ''),
+        // game_dir 只认真实游戏根目录; out_root 不再信任客户端 (曾可写磁盘任意目录),
+        // 固定落到服务端下载根 downloads/<gameId>/
+        gameDir: sanitizeGameDir(gameId, body.game_dir),
         log: msg => tlog(msg),
         signal: abort.signal,
         onProgress: (p) => {
@@ -954,7 +1057,8 @@ async function handleRequest(req, res) {
   }
   const rel = path.normalize(decodedPath).replace(/^[\\/]+/, '')
   const filePath = path.resolve(DATA_ROOT, rel)
-  if (!filePath.startsWith(DATA_ROOT)) {
+  // startsWith 必须带路径分隔符, 否则同名前缀的兄弟目录 (如 pkg_version_x) 会被放行
+  if (!filePath.startsWith(DATA_ROOT + path.sep)) {
     res.writeHead(403)
     res.end('Forbidden')
     return

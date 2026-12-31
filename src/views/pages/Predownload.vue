@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { PredownloadSummary } from '@/api/predownload'
+import type { PredownloadDirData, PredownloadSummary } from '@/api/predownload'
 import { usePredownloadDir, usePredownloadSummary } from '@/api/predownload'
 import { API_BASE } from '@/constants/core'
 import { downloadChunks } from '@/utils/chunk'
@@ -198,7 +198,7 @@ function gameDir() {
   return localStorage.getItem(`game_dir_${gameId.value}`) || ''
 }
 
-function triggerDownload(filename: string, data: Uint8Array) {
+function triggerDownload(filename: string, data: Uint8Array<ArrayBuffer>) {
   const blob = new Blob([data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength)], { type: 'application/octet-stream' })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
@@ -230,7 +230,7 @@ async function handleSingleDownload(filePath: string) {
         const buffers: Uint8Array[] = []
         const controller = new AbortController()
         await downloadChunks(
-          chunks.map(c => ({ id: c.id, offset: c.offset, compressedSize: c.compressed_size, uncompressedSize: c.uncompressed_size })),
+          chunks.map(c => ({ id: c.id, checksum: '', offset: c.offset, compressedSize: c.compressed_size, uncompressedSize: c.uncompressed_size })),
           info.url_prefix,
           controller.signal,
           (decompressed) => { buffers.push(decompressed) },
@@ -280,14 +280,14 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
     const res = await fetch(`${API_BASE}/api/predownload-download/${gameId.value}`, {
       method: 'POST',
       // 不带 Content-Type: 保持简单请求, 避免 CORS preflight (IAB 沙箱 preflight 会挂起)
-      body: JSON.stringify({ files, dirs, kinds: kinds ?? null, game_dir: gameDir() || null }),
+      body: JSON.stringify({ files, dirs, kinds: kinds ?? null, tag: activeTag.value, game_dir: gameDir() || null }),
     })
 
     // 服务器以 NDJSON 流式返回进度; 每行: {type:'progress'|'done'|'error', ...}
     const reader = res.body?.getReader()
     const decoder = new TextDecoder()
     let buffer = ''
-    let done: { ok?: unknown[], failed?: { file: string, error: string }[] } | null = null
+    let done: { ok?: { skipped?: boolean }[], failed?: { file: string, error: string }[] } | null = null
     let streamError: string | null = null
 
     if (reader) {
@@ -335,11 +335,12 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
         throw new Error(data.error)
       done = data ?? {}
     }
+    const doneResult = done ?? {}
     downloadResult.value = {
-      ok: (done.ok?.length ?? 0),
-      failed: (done.failed?.length ?? 0),
-      skipped: (done.ok?.filter((x: { skipped?: boolean }) => x.skipped)?.length ?? 0),
-      errors: done.failed ?? [],
+      ok: (doneResult.ok?.length ?? 0),
+      failed: (doneResult.failed?.length ?? 0),
+      skipped: (doneResult.ok?.filter(x => x.skipped).length ?? 0),
+      errors: doneResult.failed ?? [],
     }
   }
   catch (err) {
@@ -774,7 +775,7 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
                   {{ selectedFile.original_file }}
                 </p>
                 <p class="mt-0.5 text-xs text-gray-400 dark:text-gray-500">
-                  {{ formatBytes(selectedFile.original_size) }}
+                  {{ formatBytes(selectedFile.original_size ?? null) }}
                 </p>
               </div>
 

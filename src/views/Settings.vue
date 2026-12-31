@@ -97,7 +97,7 @@ async function handleRefresh(gameId: string) {
   const next = new Set(refreshing.value)
   next.add(gameId)
   refreshing.value = next
-  refreshResults.value = { ...refreshResults.value, [gameId]: { game: gameId, name: '', main_tag: null, predownload: null, file_list: null } }
+  refreshResults.value = { ...refreshResults.value, [gameId]: { game: gameId, name: '', main_tag: null, predownload: null, predownload_version: null, file_list: null, usm_history: null } }
   try {
     const res = await fetch(`${API_BASE}/api/refresh/${gameId}`, { method: 'POST' })
     const data = await res.json()
