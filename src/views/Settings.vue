@@ -238,8 +238,19 @@ onMounted(() => {
       <div v-if="browseError" role="alert" class="mb-3 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-600 dark:bg-red-900/20 dark:text-red-400">
         {{ browseError }}
       </div>
-      <div v-if="statusError" class="mb-3 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-600 dark:bg-red-900/20 dark:text-red-400">
-        状态获取失败: {{ statusError }}
+      <div
+        v-if="statusError"
+        role="alert"
+        class="mb-3 flex items-center justify-between gap-2 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-600 dark:bg-red-900/20 dark:text-red-400"
+      >
+        <span>状态获取失败: {{ statusError }}</span>
+        <button
+          type="button"
+          class="shrink-0 rounded border border-red-300 px-2 py-0.5 hover:bg-red-100 dark:border-red-700 dark:hover:bg-red-900/30"
+          @click="loadGameStatuses()"
+        >
+          重试
+        </button>
       </div>
 
       <div v-else-if="!gameStatuses" class="flex items-center gap-2 text-sm text-gray-400 dark:text-gray-500">

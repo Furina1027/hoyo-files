@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/vue-query'
 import { invalidateGameData } from '@/api/files'
 import { usePredownloadDir, usePredownloadSummary } from '@/api/predownload'
 import VirtualRows from '@/components/VirtualRows.vue'
+import { useEscape } from '@/composables/useEscape'
 import { API_BASE } from '@/constants/core'
 import { downloadChunks } from '@/utils/chunk'
 import { createDownloadSink } from '@/utils/downloadFile'
@@ -19,10 +20,14 @@ const refreshing = ref(false)
 const refreshError = ref<string | null>(null)
 const refreshResult = ref<string | null>(null)
 
+// 服务端搜索分页上限
+const SEARCH_PAGE_SIZE = 300
+
 const summary = computed<PredownloadSummary | null>(() => summaryQuery.data.value ?? null)
 
 const activeTag = ref<string | null>(null)
 const searchQuery = ref('')
+const searchInputRef = ref<HTMLInputElement | null>(null)
 const changeTypeFilter = ref<'added' | 'modified' | 'deleted' | null>(null)
 const currentPath = ref<string[]>([])
 const searchOffset = ref(0)
@@ -123,14 +128,29 @@ const browseRows = computed(() => [
 
 const selectedFile = ref<(PredownloadDirData['files'][number]) | null>(null)
 
+function clearSearch() {
+  searchQuery.value = ''
+  nextTick(() => searchInputRef.value?.focus())
+}
+
 function selectFile(file: PredownloadDirData['files'][number]) {
   selectedFile.value = selectedFile.value?.file === file.file ? null : file
 }
 
-watch([gameId, activeTag, searchQuery, changeTypeFilter, currentPath, searchOffset], () => {
+// 进目录只关详情面板; 勾选项跨目录保留
+watch(currentPath, () => {
+  selectedFile.value = null
+})
+
+watch([gameId, activeTag, searchQuery, changeTypeFilter, searchOffset], () => {
   selectedFile.value = null
   clearSelection()
+  cancelPendingDownload()
 })
+
+useEscape(() => {
+  selectedFile.value = null
+}, () => selectedFile.value !== null)
 
 function getFilename(path: string) {
   return path.slice(path.lastIndexOf('/') + 1)
@@ -140,65 +160,90 @@ function getFilename(path: string) {
 
 const selectedFiles = ref<Set<string>>(new Set())
 const selectedDirs = ref<Set<string>>(new Set())
+// 跨目录浏览后 dirData 只含当前目录, 体积必须随勾选记录, 不能按当前视图重算
+const selectedFileSizes = new Map<string, number>()
+const selectedDirSizes = new Map<string, number>()
 
 const selectedCount = computed(() => selectedFiles.value.size + selectedDirs.value.size)
 const selectedSize = computed(() => {
   let total = 0
-  const files = dirData.value?.files ?? []
-  const fileById = new Map(files.map(f => [f.file, f]))
   for (const f of selectedFiles.value)
-    total += fileById.get(f)?.size ?? 0
-  // 目录选中: 累加当前视图可见目录的累计大小 (服务器端会精确计算)
-  const dirs = dirData.value?.dirs ?? []
-  for (const d of dirs) {
-    if (selectedDirs.value.has([...currentPath.value, d.name].join('/')))
-      total += d.download_size ?? d.size
-  }
+    total += selectedFileSizes.get(f) ?? 0
+  for (const d of selectedDirs.value)
+    total += selectedDirSizes.get(d) ?? 0
   return total
 })
 
+const selectableVisibleFiles = computed(() => visibleFiles.value.filter(file => file.type !== 'deleted'))
+const selectableVisibleDirs = computed(() => visibleDirs.value.filter(dir => dir.added + dir.modified > 0))
+
+const allVisibleSelected = computed(() => {
+  const files = selectableVisibleFiles.value
+  const dirs = selectableVisibleDirs.value
+  if (files.length === 0 && dirs.length === 0)
+    return false
+  return files.every(f => selectedFiles.value.has(f.file))
+    && dirs.every(d => selectedDirs.value.has([...currentPath.value, d.name].join('/')))
+})
+
 function toggleFile(file: string) {
-  if (!visibleFiles.value.some(item => item.file === file && item.type !== 'deleted'))
+  const item = selectableVisibleFiles.value.find(entry => entry.file === file)
+  if (!item)
     return
   const next = new Set(selectedFiles.value)
-  if (next.has(file))
+  if (next.has(file)) {
     next.delete(file)
-  else
+    selectedFileSizes.delete(file)
+  }
+  else {
     next.add(file)
+    selectedFileSizes.set(file, item.size)
+  }
   selectedFiles.value = next
 }
 
 function toggleDir(name: string) {
-  if (!visibleDirs.value.some(dir => dir.name === name && dir.added + dir.modified > 0))
+  const dir = selectableVisibleDirs.value.find(entry => entry.name === name)
+  if (!dir)
     return
   const key = [...currentPath.value, name].join('/')
   const next = new Set(selectedDirs.value)
-  if (next.has(key))
+  if (next.has(key)) {
     next.delete(key)
-  else
+    selectedDirSizes.delete(key)
+  }
+  else {
     next.add(key)
+    selectedDirSizes.set(key, dir.download_size ?? dir.size)
+  }
   selectedDirs.value = next
 }
 
 function toggleAllVisible() {
   const fnext = new Set(selectedFiles.value)
   const dnext = new Set(selectedDirs.value)
-  const visibleFilesList = visibleFiles.value.filter(file => file.type !== 'deleted')
-  const visibleDirsList = visibleDirs.value.filter(dir => dir.added + dir.modified > 0)
   // 全部选中时点击 → 全不选; 否则全部选中
-  const allSelected = visibleFilesList.every(f => fnext.has(f.file))
-    && visibleDirsList.every(d => dnext.has([...currentPath.value, d.name].join('/')))
-  if (allSelected) {
-    for (const f of visibleFilesList)
+  if (allVisibleSelected.value) {
+    for (const f of selectableVisibleFiles.value) {
       fnext.delete(f.file)
-    for (const d of visibleDirsList)
-      dnext.delete([...currentPath.value, d.name].join('/'))
+      selectedFileSizes.delete(f.file)
+    }
+    for (const d of selectableVisibleDirs.value) {
+      const key = [...currentPath.value, d.name].join('/')
+      dnext.delete(key)
+      selectedDirSizes.delete(key)
+    }
   }
   else {
-    for (const f of visibleFilesList)
+    for (const f of selectableVisibleFiles.value) {
       fnext.add(f.file)
-    for (const d of visibleDirsList)
-      dnext.add([...currentPath.value, d.name].join('/'))
+      selectedFileSizes.set(f.file, f.size)
+    }
+    for (const d of selectableVisibleDirs.value) {
+      const key = [...currentPath.value, d.name].join('/')
+      dnext.add(key)
+      selectedDirSizes.set(key, d.download_size ?? d.size)
+    }
   }
   selectedFiles.value = fnext
   selectedDirs.value = dnext
@@ -207,6 +252,8 @@ function toggleAllVisible() {
 function clearSelection() {
   selectedFiles.value = new Set()
   selectedDirs.value = new Set()
+  selectedFileSizes.clear()
+  selectedDirSizes.clear()
 }
 
 // ---- 下载 ----
@@ -221,6 +268,30 @@ function abortDownloads() {
   for (const controller of downloadControllers)
     controller.abort()
   downloadControllers.clear()
+  // 取消后旧进度条不应继续转圈
+  if (downloadProgress.value)
+    downloadProgress.value = null
+}
+
+// 批量下载前的页内二次确认 (展示体积), 不用 window.confirm
+const pendingDownload = ref<{ label: string, size: number } | null>(null)
+let pendingDownloadRun: (() => void) | null = null
+
+function requestDownload(label: string, size: number, run: () => void) {
+  pendingDownload.value = { label, size }
+  pendingDownloadRun = run
+}
+
+function cancelPendingDownload() {
+  pendingDownload.value = null
+  pendingDownloadRun = null
+}
+
+function confirmDownload() {
+  const run = pendingDownloadRun
+  pendingDownload.value = null
+  pendingDownloadRun = null
+  run?.()
 }
 
 watch(gameId, abortDownloads)
@@ -294,7 +365,7 @@ async function handleSingleDownload(filePath: string) {
 }
 
 /** 批量下载选中项: 服务器统一处理 (chunk 直下 + diff 回退, 与"下载全部"一致) */
-async function handleDownloadSelected() {
+function handleDownloadSelected() {
   const files = [...selectedFiles.value]
   const dirs = [...selectedDirs.value]
   if (files.length === 0 && dirs.length === 0)
@@ -302,7 +373,10 @@ async function handleDownloadSelected() {
   const kind = changeTypeFilter.value
   if (kind === 'deleted')
     return
-  await handleDownload(files.length ? files : null, dirs.length ? dirs : null, `选中 (${files.length + dirs.length})`, kind)
+  const label = `选中 (${files.length + dirs.length})`
+  requestDownload(label, selectedSize.value, () => {
+    void handleDownload(files.length ? files : null, dirs.length ? dirs : null, label, kind)
+  })
 }
 
 async function handleDownload(files: string[] | null, dirs: string[] | null, label: string, kinds?: string | null, context = downloadContext()) {
@@ -399,13 +473,11 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
       <span>加载预下载数据...</span>
     </div>
 
-    <div
+    <ErrorState
       v-else-if="summaryQuery.isError.value"
-      class="flex h-full items-center justify-center text-red-500"
-    >
-      <LucideAlertCircle class="mr-2 h-5 w-5" />
-      <span>预下载数据加载失败: {{ summaryQuery.error.value?.message }}</span>
-    </div>
+      :message="`预下载数据加载失败: ${summaryQuery.error.value?.message ?? ''}`"
+      :on-retry="() => summaryQuery.refetch()"
+    />
 
     <div
       v-else-if="!summary"
@@ -516,7 +588,7 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
             <button
               class="flex items-center gap-1.5 rounded-md bg-green-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-green-500 disabled:cursor-not-allowed disabled:opacity-50"
               :disabled="downloading || activeStats.added === 0"
-              @click="handleDownload(null, null, '新增', 'added')"
+              @click="requestDownload('新增文件', activeStats.added_size, () => { void handleDownload(null, null, '新增', 'added') })"
             >
               <LucideLoader2 v-if="downloading" class="h-3.5 w-3.5 animate-spin" />
               <LucideDownload v-else class="h-3.5 w-3.5" />
@@ -525,7 +597,7 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
             <button
               class="flex items-center gap-1.5 rounded-md bg-amber-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-amber-500 disabled:cursor-not-allowed disabled:opacity-50"
               :disabled="downloading || activeStats.modified === 0"
-              @click="handleDownload(null, null, '修改', 'modified')"
+              @click="requestDownload('修改文件', activeStats.modified_size, () => { void handleDownload(null, null, '修改', 'modified') })"
             >
               <LucideLoader2 v-if="downloading" class="h-3.5 w-3.5 animate-spin" />
               <LucideDownload v-else class="h-3.5 w-3.5" />
@@ -534,7 +606,7 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
             <button
               class="flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
               :disabled="downloading || (activeStats.added + activeStats.modified) === 0"
-              @click="handleDownload(null, null, '新增+修改', 'added,modified')"
+              @click="requestDownload('新增+修改文件', activeStats.added_size + activeStats.modified_size, () => { void handleDownload(null, null, '新增+修改', 'added,modified') })"
             >
               <LucideLoader2 v-if="downloading" class="h-3.5 w-3.5 animate-spin" />
               <LucideDownload v-else class="h-3.5 w-3.5" />
@@ -568,14 +640,45 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
           </button>
         </div>
 
+        <!-- 批量下载二次确认 -->
+        <div
+          v-if="pendingDownload"
+          class="mt-2 flex flex-wrap items-center gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-700/50 dark:bg-amber-900/20 dark:text-amber-200"
+        >
+          <LucideTriangleAlert class="h-4 w-4 shrink-0 text-amber-500" />
+          <span>确认下载 {{ pendingDownload.label }}（约 {{ formatBytes(pendingDownload.size) }}）？</span>
+          <button
+            class="rounded-md bg-amber-600 px-2.5 py-1 font-medium text-white transition-colors hover:bg-amber-500 disabled:cursor-not-allowed disabled:opacity-50"
+            :disabled="downloading"
+            @click="confirmDownload()"
+          >
+            确认下载
+          </button>
+          <button
+            class="rounded-md border border-gray-300 px-2 py-1 text-gray-600 transition-colors hover:bg-gray-100 dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-800"
+            @click="cancelPendingDownload()"
+          >
+            取消
+          </button>
+        </div>
+
         <!-- 下载进度 -->
         <div v-if="downloadProgress" class="mt-2 rounded-md bg-gray-50 px-3 py-2 dark:bg-gray-900/50">
           <div class="flex items-center justify-between text-xs text-gray-600 dark:text-gray-400">
             <span>
               已下载 {{ downloadProgress.processed }} / {{ downloadProgress.total }} 个文件
             </span>
-            <span class="font-mono">
-              {{ downloadProgress.total > 0 ? Math.round(downloadProgress.processed / downloadProgress.total * 100) : 0 }}%
+            <span class="flex items-center gap-2">
+              <span class="font-mono">
+                {{ downloadProgress.total > 0 ? Math.round(downloadProgress.processed / downloadProgress.total * 100) : 0 }}%
+              </span>
+              <button
+                type="button"
+                class="rounded-md border border-red-300 px-2 py-0.5 text-red-600 transition-colors hover:bg-red-50 dark:border-red-700 dark:text-red-400 dark:hover:bg-red-900/20"
+                @click="abortDownloads()"
+              >
+                取消下载
+              </button>
             </span>
           </div>
           <div class="mt-1.5 h-1.5 overflow-hidden rounded-full bg-gray-200 dark:bg-gray-700">
@@ -626,11 +729,23 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
         <div class="relative">
           <LucideSearch class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" />
           <input
+            ref="searchInputRef"
             v-model="searchQuery"
             type="text"
             placeholder="搜索文件路径..."
-            class="w-64 rounded-md border border-gray-300 bg-white py-1.5 pl-8 pr-3 text-sm text-gray-700 focus:border-blue-500 focus:outline-none dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200"
+            data-search-input
+            class="w-64 rounded-md border border-gray-300 bg-white py-1.5 pl-8 pr-8 text-sm text-gray-700 focus:border-blue-500 focus:outline-none dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200"
           >
+          <button
+            v-if="searchQuery"
+            type="button"
+            class="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
+            aria-label="清空搜索"
+            title="清空搜索"
+            @click="clearSearch()"
+          >
+            <LucideX class="h-3.5 w-3.5" />
+          </button>
         </div>
         <div class="flex items-center gap-1">
           <button
@@ -645,23 +760,24 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
             {{ opt.label }}
           </button>
         </div>
+        <LucideLoader2 v-if="dirQuery.isFetching.value" class="h-3.5 w-3.5 shrink-0 animate-spin text-gray-400" aria-label="目录加载中" />
         <span class="ml-auto text-xs text-gray-400 dark:text-gray-500">
-          <template v-if="searchQuery.trim() && dirData?.total != null">共 {{ dirData.total }} 项 · 第 {{ Math.floor(searchOffset / 300) + 1 }} 页</template>
+          <template v-if="searchQuery.trim() && dirData?.total != null">共 {{ dirData.total }} 项 · 第 {{ Math.floor(searchOffset / SEARCH_PAGE_SIZE) + 1 }} 页</template>
           <template v-else>共 {{ visibleDirs.length + visibleFiles.length }} 项</template>
         </span>
         <button
-          v-if="visibleDirs.some(dir => dir.added + dir.modified > 0) || visibleFiles.some(file => file.type !== 'deleted')"
+          v-if="selectableVisibleDirs.length > 0 || selectableVisibleFiles.length > 0"
           class="rounded-md border border-gray-300 px-2 py-1 text-xs text-gray-600 transition-colors hover:bg-gray-100 dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-800"
           :disabled="downloading"
           @click="toggleAllVisible()"
         >
-          全选当前
+          {{ allVisibleSelected ? '取消全选' : '全选当前' }}
         </button>
         <template v-if="searchQuery.trim() && dirData?.total != null">
-          <button class="rounded border px-2 py-1 text-xs disabled:opacity-40" :disabled="downloading || searchOffset === 0" @click="searchOffset = Math.max(0, searchOffset - 300)">
+          <button class="rounded border px-2 py-1 text-xs disabled:opacity-40" :disabled="downloading || searchOffset === 0" @click="searchOffset = Math.max(0, searchOffset - SEARCH_PAGE_SIZE)">
             上一页
           </button>
-          <button class="rounded border px-2 py-1 text-xs disabled:opacity-40" :disabled="downloading || !dirData.truncated" @click="searchOffset += 300">
+          <button class="rounded border px-2 py-1 text-xs disabled:opacity-40" :disabled="downloading || !dirData.truncated" @click="searchOffset += SEARCH_PAGE_SIZE">
             下一页
           </button>
         </template>
@@ -677,19 +793,11 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
             <LucideLoader2 class="mr-2 h-4 w-4 animate-spin" />
             <span>加载中...</span>
           </div>
-          <div
+          <ErrorState
             v-else-if="dirQuery.isError.value"
-            class="flex h-full flex-col items-center justify-center gap-2 text-red-500"
-          >
-            <LucideAlertCircle class="h-6 w-6" />
-            <span class="text-sm">目录加载失败</span>
-            <button
-              class="rounded-md border border-red-300 px-3 py-1 text-xs hover:bg-red-50 dark:border-red-700 dark:hover:bg-red-900/20"
-              @click="dirQuery.refetch()"
-            >
-              重试
-            </button>
-          </div>
+            message="目录加载失败"
+            :on-retry="() => dirQuery.refetch()"
+          />
           <div v-else-if="visibleDirs.length === 0 && visibleFiles.length === 0" class="flex h-full items-center justify-center text-gray-400 dark:text-gray-500">
             <LucideFileSearch class="mr-2 h-5 w-5" />
             <span>没有匹配的文件</span>
@@ -721,9 +829,13 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
                 <!-- 目录行 -->
                 <div
                   v-if="row.kind === 'dir'"
-                  class="flex h-full cursor-pointer items-center gap-2 border-b border-gray-100 px-3 hover:bg-gray-50 dark:border-gray-800 dark:hover:bg-gray-800/60"
+                  role="button"
+                  tabindex="0"
+                  class="flex h-full cursor-pointer items-center gap-2 border-b border-gray-100 px-3 hover:bg-gray-50 focus-visible:bg-gray-50 dark:border-gray-800 dark:hover:bg-gray-800/60"
                   :class="selectedDirs.has([...currentPath, row.dir.name].join('/')) ? 'bg-blue-50 dark:bg-blue-900/20' : ''"
                   @click="currentPath = [...currentPath, row.dir.name]"
+                  @keydown.enter.self.prevent="currentPath = [...currentPath, row.dir.name]"
+                  @keydown.space.self.prevent="currentPath = [...currentPath, row.dir.name]"
                 >
                   <input
                     type="checkbox"
@@ -749,9 +861,13 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
                 <!-- 文件行: 点击查看详情; 复选框批量选择 -->
                 <div
                   v-else
-                  class="flex h-full cursor-pointer items-center gap-2 border-b border-gray-100 px-3 hover:bg-gray-50 dark:border-gray-800 dark:hover:bg-gray-800/60"
+                  role="button"
+                  tabindex="0"
+                  class="flex h-full cursor-pointer items-center gap-2 border-b border-gray-100 px-3 hover:bg-gray-50 focus-visible:bg-gray-50 dark:border-gray-800 dark:hover:bg-gray-800/60"
                   :class="(selectedFile?.file === row.file.file || selectedFiles.has(row.file.file)) ? 'bg-blue-50 dark:bg-blue-900/20' : ''"
                   @click="selectFile(row.file)"
+                  @keydown.enter.self.prevent="selectFile(row.file)"
+                  @keydown.space.self.prevent="selectFile(row.file)"
                 >
                   <input
                     type="checkbox"
@@ -782,7 +898,7 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
         <!-- 文件详情面板 (与文件列表页一致) -->
         <div
           v-if="selectedFile"
-          class="fixed inset-0 z-50 flex flex-col border-l border-gray-200 bg-gray-50 dark:border-gray-700 dark:bg-gray-800 md:relative md:inset-auto md:z-auto md:w-80 md:shrink-0 md:dark:bg-gray-800/30"
+          class="fixed inset-0 z-50 flex flex-col border-l border-gray-200 bg-gray-50 dark:border-gray-700 dark:bg-gray-800 lg:relative lg:inset-auto lg:z-auto lg:w-80 lg:shrink-0 lg:dark:bg-gray-800/30"
         >
           <div class="flex items-center justify-between border-b border-gray-200 px-3 py-2 dark:border-gray-700">
             <div class="flex items-center gap-2">
@@ -796,6 +912,7 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
             </div>
             <button
               class="rounded p-0.5 text-gray-400 hover:text-gray-600 focus:outline-none dark:hover:text-gray-200"
+              aria-label="关闭详情"
               @click="selectedFile = null"
             >
               <LucideX class="h-4 w-4" />

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { GameFileRecord } from '@/types'
+import { useCopy } from '@/composables/useCopy'
 import { formatBytes } from '@/utils/file'
 
 interface Props {
@@ -22,6 +23,8 @@ withDefaults(defineProps<Props>(), {
 const emit = defineEmits<{
   downloadChunkFile: [payload: { file: GameFileRecord, version: string }]
 }>()
+
+const { copy, copied, failed } = useCopy()
 
 function getFilename(path: string) {
   return path.slice(path.lastIndexOf('/') + 1)
@@ -47,18 +50,38 @@ function getFilename(path: string) {
     </div>
 
     <div>
-      <p class="mb-1 text-xs font-medium text-gray-500 dark:text-gray-400">
-        MD5
-      </p>
+      <div class="mb-1 flex items-center justify-between gap-2">
+        <p class="text-xs font-medium text-gray-500 dark:text-gray-400">
+          MD5
+        </p>
+        <button
+          type="button"
+          class="shrink-0 rounded px-1 py-0.5 text-[10px] text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-700 dark:hover:text-gray-200"
+          :title="failed === 'md5' ? '复制失败' : '复制 MD5'"
+          @click="copy(file.md5, 'md5')"
+        >
+          {{ copied === 'md5' ? '已复制' : failed === 'md5' ? '复制失败' : '复制' }}
+        </button>
+      </div>
       <p class="break-all font-mono text-xs text-gray-700 dark:text-gray-200">
         {{ file.md5 }}
       </p>
     </div>
 
     <div v-if="file.hash">
-      <p class="mb-1 text-xs font-medium text-gray-500 dark:text-gray-400">
-        xxHash64
-      </p>
+      <div class="mb-1 flex items-center justify-between gap-2">
+        <p class="text-xs font-medium text-gray-500 dark:text-gray-400">
+          xxHash64
+        </p>
+        <button
+          type="button"
+          class="shrink-0 rounded px-1 py-0.5 text-[10px] text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-700 dark:hover:text-gray-200"
+          :title="failed === 'hash' ? '复制失败' : '复制 xxHash64'"
+          @click="copy(file.hash, 'hash')"
+        >
+          {{ copied === 'hash' ? '已复制' : failed === 'hash' ? '复制失败' : '复制' }}
+        </button>
+      </div>
       <p class="break-all font-mono text-xs text-gray-700 dark:text-gray-200">
         {{ file.hash }}
       </p>

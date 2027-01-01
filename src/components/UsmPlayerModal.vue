@@ -2,6 +2,7 @@
 import type { ParsedFile } from '@/types'
 import type { UsmKeyEntry } from '@/utils/usm_demux'
 import { fetchChunkInfo } from '@/api/files'
+import { useEscape } from '@/composables/useEscape'
 import { API_BASE, AUDIO_LANG_LABELS, GameList } from '@/constants/core'
 import { useSettings } from '@/store/settings'
 import { decodeAdx, extractAdxFromChunks } from '@/utils/adx_decoder'
@@ -395,6 +396,34 @@ function onStreamVideoPlaying() {
   for (const chunk of pendingPcmChunks)
     scheduleOnePcmChunk(chunk)
   pendingPcmChunks.length = 0
+}
+
+function onStreamPause() {
+  if (streamAudioActive)
+    audioCtx?.suspend()
+}
+
+function onStreamPlay() {
+  if (streamAudioActive)
+    audioCtx?.resume()
+}
+
+function onStreamSeeked() {
+  if (!streamAudioActive)
+    return
+  rescheduleStreamAudio()
+  if (videoRef.value?.paused)
+    audioCtx?.suspend()
+}
+
+function removeStreamVideoListeners() {
+  const video = videoRef.value
+  if (!video)
+    return
+  video.removeEventListener('playing', onStreamVideoPlaying)
+  video.removeEventListener('pause', onStreamPause)
+  video.removeEventListener('play', onStreamPlay)
+  video.removeEventListener('seeked', onStreamSeeked)
 }
 
 function stopAudio() {
@@ -917,22 +946,6 @@ async function startStreamingVP9(signal: AbortSignal) {
   phase.value = 'buffering'
   progress.value = 0
 
-  const onStreamPause = () => {
-    if (streamAudioActive)
-      audioCtx?.suspend()
-  }
-  const onStreamPlay = () => {
-    if (streamAudioActive)
-      audioCtx?.resume()
-  }
-  const onStreamSeeked = () => {
-    if (!streamAudioActive)
-      return
-    rescheduleStreamAudio()
-    if (videoRef.value?.paused)
-      audioCtx?.suspend()
-  }
-
   videoRef.value.addEventListener('playing', onStreamVideoPlaying, { once: true })
   videoRef.value.addEventListener('pause', onStreamPause)
   videoRef.value.addEventListener('play', onStreamPlay)
@@ -983,10 +996,7 @@ async function startStreamingVP9(signal: AbortSignal) {
     }
 
     streamAudioActive = false
-    videoRef.value?.removeEventListener('playing', onStreamVideoPlaying)
-    videoRef.value?.removeEventListener('pause', onStreamPause)
-    videoRef.value?.removeEventListener('play', onStreamPlay)
-    videoRef.value?.removeEventListener('seeked', onStreamSeeked)
+    removeStreamVideoListeners()
     stopAllStreamNodes()
     if (audioCtx.state === 'suspended')
       audioCtx.resume()
@@ -1157,21 +1167,27 @@ function formatBytes(bytes: number): string {
   return `${bytes} B`
 }
 
-function handleClose() {
+/** 关闭与卸载共用同一套清理, 原来两处各写一份且卸载路径漏了 endOfStream */
+function cleanupPlayback() {
   abortController?.abort()
+  abortController = null
   if (streamAudioActive) {
     stopAllStreamNodes()
     streamAudioActive = false
   }
+  removeStreamVideoListeners()
   stopAudio()
   adxAudioBuffers.clear()
+  audioPcmByChannel.clear()
   accumulatedUsmBytes = []
+  pendingPcmChunks.length = 0
+  audioBuffer = null
   if (videoAudioSyncCleanup) {
     videoAudioSyncCleanup()
     videoAudioSyncCleanup = null
   }
   if (audioCtx) {
-    audioCtx.close()
+    void audioCtx.close().catch(() => {})
     audioCtx = null
     gainNode = null
   }
@@ -1181,27 +1197,37 @@ function handleClose() {
     }
     catch {}
   }
-  if (objectUrl)
+  mediaSource = null
+  if (objectUrl) {
     URL.revokeObjectURL(objectUrl)
+    objectUrl = null
+  }
+}
+
+function handleClose() {
+  cleanupPlayback()
   emit('close')
 }
 
+/** 错误态重试: 清理残留后等 <video> 重新渲染, 再走完整探测/播放流程 */
+async function retryPlayback() {
+  cleanupPlayback()
+  phase.value = 'init'
+  errorMsg.value = ''
+  progress.value = 0
+  progressLabel.value = ''
+  audioStatusText.value = ''
+  audioChannelList.value = []
+  currentChannel.value = 0
+  hasAutoSwitched = false
+  await nextTick()
+  void startStreaming()
+}
+
+useEscape(handleClose)
+
 onMounted(() => startStreaming())
-onUnmounted(() => {
-  abortController?.abort()
-  stopAllStreamNodes()
-  stopAudio()
-  adxAudioBuffers.clear()
-  accumulatedUsmBytes = []
-  if (videoAudioSyncCleanup)
-    videoAudioSyncCleanup()
-  if (audioCtx) {
-    audioCtx.close()
-    gainNode = null
-  }
-  if (objectUrl)
-    URL.revokeObjectURL(objectUrl)
-})
+onUnmounted(cleanupPlayback)
 </script>
 
 <template>
@@ -1230,7 +1256,15 @@ onUnmounted(() => {
               {{ errorMsg }}
             </p>
             <button
-              class="mt-2 text-xs text-blue-500 hover:text-blue-600"
+              type="button"
+              class="mt-2 flex items-center gap-1.5 rounded-md bg-blue-500 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-blue-600"
+              @click="retryPlayback()"
+            >
+              <LucideRotateCcw class="h-3.5 w-3.5" />
+              重试
+            </button>
+            <button
+              class="mt-1 text-xs text-blue-500 hover:text-blue-600"
               @click="showHelp = true"
             >
               出现 Failed to fetch？点击查看帮助
@@ -1293,9 +1327,14 @@ onUnmounted(() => {
               <div v-if="audioStatusText" class="text-xs text-gray-400 dark:text-gray-500">
                 {{ audioStatusText }}
               </div>
-              <div class="text-xs text-orange-400 dark:text-orange-500">
-                浏览器存在较为严格的视频缓冲限制，拖动进度条后视频有概率出现播放中断或卡顿
-              </div>
+              <details class="text-xs text-orange-400 dark:text-orange-500">
+                <summary class="cursor-pointer select-none">
+                  播放提示
+                </summary>
+                <p class="mt-1">
+                  浏览器存在较为严格的视频缓冲限制，拖动进度条后视频有概率出现播放中断或卡顿
+                </p>
+              </details>
             </div>
           </template>
         </div>

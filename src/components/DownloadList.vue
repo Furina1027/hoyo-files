@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { DownloadStatus } from '@/types'
+import { useEscape } from '@/composables/useEscape'
 import { useDownload } from '@/store/download'
 
 const download = useDownload()
@@ -33,6 +34,8 @@ const hasCompleted = computed(() =>
 )
 
 const showHelp = ref(false)
+
+useEscape(() => download.closeList(), () => download.isListOpen)
 </script>
 
 <template>
@@ -67,6 +70,8 @@ const showHelp = ref(false)
             </button>
             <button
               class="rounded-md p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-600 focus:outline-none dark:hover:bg-gray-700 dark:hover:text-gray-200"
+              aria-label="关闭下载列表"
+              title="关闭"
               @click="download.closeList()"
             >
               <LucideX class="h-4 w-4" />
@@ -87,6 +92,7 @@ const showHelp = ref(false)
             <div
               v-for="task in download.tasks"
               :key="task.id"
+              role="listitem"
               class="border-b border-gray-100 px-4 py-3 dark:border-gray-800"
             >
               <div class="flex items-start gap-3">
@@ -125,14 +131,37 @@ const showHelp = ref(false)
                   </div>
                 </div>
 
-                <button
-                  v-if="isActive(task.status)"
-                  class="shrink-0 rounded p-1 text-gray-400 hover:bg-gray-100 hover:text-red-500 focus:outline-none dark:hover:bg-gray-700 dark:hover:text-red-400"
-                  title="取消"
-                  @click="download.cancelTask(task.id)"
-                >
-                  <LucideX class="h-3.5 w-3.5" />
-                </button>
+                <div class="flex shrink-0 items-center gap-1">
+                  <button
+                    v-if="isActive(task.status)"
+                    class="rounded p-1 text-gray-400 hover:bg-gray-100 hover:text-red-500 focus:outline-none dark:hover:bg-gray-700 dark:hover:text-red-400"
+                    title="取消"
+                    aria-label="取消任务"
+                    @click="download.cancelTask(task.id)"
+                  >
+                    <LucideX class="h-3.5 w-3.5" />
+                  </button>
+                  <template v-else>
+                    <button
+                      v-if="task.status === 'failed' || task.status === 'cancelled'"
+                      class="flex items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium text-blue-600 hover:bg-blue-50 focus:outline-none dark:text-blue-400 dark:hover:bg-blue-900/30"
+                      title="重新下载"
+                      aria-label="重试任务"
+                      @click="download.retryTask(task.id)"
+                    >
+                      <LucideRotateCcw class="h-3 w-3" />
+                      重试
+                    </button>
+                    <button
+                      class="rounded p-1 text-gray-400 hover:bg-gray-100 hover:text-red-500 focus:outline-none dark:hover:bg-gray-700 dark:hover:text-red-400"
+                      title="移除任务"
+                      aria-label="移除任务"
+                      @click="download.removeTask(task.id)"
+                    >
+                      <LucideTrash2 class="h-3.5 w-3.5" />
+                    </button>
+                  </template>
+                </div>
               </div>
             </div>
           </div>

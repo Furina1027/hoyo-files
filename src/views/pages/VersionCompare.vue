@@ -372,13 +372,11 @@ function onBrowserLoad() {
       <span>加载版本列表...</span>
     </div>
 
-    <div
+    <ErrorState
       v-else-if="versionsQuery.isError.value"
-      class="flex h-full items-center justify-center text-red-500"
-    >
-      <LucideAlertCircle class="mr-2 h-5 w-5" />
-      <span>版本列表加载失败，请重试</span>
-    </div>
+      message="版本列表加载失败"
+      :on-retry="() => versionsQuery.refetch()"
+    />
 
     <template v-else-if="sortedVersionListDesc.length >= 2">
       <div class="shrink-0 border-b border-gray-200 bg-white px-4 py-3 dark:border-gray-700 dark:bg-gray-900">

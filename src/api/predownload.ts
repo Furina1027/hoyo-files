@@ -1,5 +1,5 @@
 import type { PredownloadDiffEntry, PredownloadTagDiff } from '@/types'
-import { useQuery } from '@tanstack/vue-query'
+import { keepPreviousData, useQuery } from '@tanstack/vue-query'
 import { API_BASE } from '@/constants/core'
 
 export interface PredownloadSummary {
@@ -38,6 +38,8 @@ export function usePredownloadSummary(gameId: ComputedRef<string>) {
     queryKey: computed(() => ['predownload-summary', gameId.value]),
     queryFn: ({ queryKey, signal }) => fetchJson(`${API_BASE}/api/predownload-summary/${queryKey[1]}`, signal) as Promise<PredownloadSummary | null>,
     staleTime: 60 * 1000,
+    // 默认重试 3 次 (2/4/8s) 失败要等 ~16s 才出错误态
+    retry: 1,
   })
 }
 
@@ -59,6 +61,9 @@ export function usePredownloadDir(gameId: ComputedRef<string>, tag: Ref<string |
       params.set('offset', String(start))
       return fetchJson(`${API_BASE}/api/predownload/${game}?${params}`, signal) as Promise<PredownloadDirData | null>
     },
+    // 切目录时保留旧列表并显示加载态, 不再整块闪成"加载中"
+    placeholderData: keepPreviousData,
     staleTime: 60 * 1000,
+    retry: 1,
   })
 }

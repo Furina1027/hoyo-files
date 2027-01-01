@@ -91,10 +91,11 @@ function navigateTo(pageId: string) {
       <span>加载版本列表...</span>
     </div>
 
-    <div v-else-if="versionsQuery.isError.value" class="flex h-full items-center justify-center text-red-400 dark:text-red-500">
-      <LucideCircleX class="mr-2 h-5 w-5" />
-      <span>加载失败</span>
-    </div>
+    <ErrorState
+      v-else-if="versionsQuery.isError.value"
+      message="版本列表加载失败"
+      :on-retry="() => versionsQuery.refetch()"
+    />
 
     <div v-else class="mx-auto min-h-full max-w-3xl px-6 py-8">
       <div class="mb-6 flex items-center gap-5">

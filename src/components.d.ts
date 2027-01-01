@@ -13,6 +13,7 @@ declare module 'vue' {
   export interface GlobalComponents {
     DownloadList: typeof import('./components/DownloadList.vue')['default']
     DropdownSelect: typeof import('./components/DropdownSelect.vue')['default']
+    ErrorState: typeof import('./components/ErrorState.vue')['default']
     FileBrowser: typeof import('./components/FileBrowser.vue')['default']
     FileInfoPanel: typeof import('./components/FileInfoPanel.vue')['default']
     HelpModal: typeof import('./components/HelpModal.vue')['default']
@@ -56,6 +57,7 @@ declare module 'vue' {
     LucidePlay: typeof import('@lucide/vue')['Play']
     LucidePlus: typeof import('@lucide/vue')['Plus']
     LucideRefreshCw: typeof import('@lucide/vue')['RefreshCw']
+    LucideRotateCcw: typeof import('@lucide/vue')['RotateCcw']
     LucideSearch: typeof import('@lucide/vue')['Search']
     LucideSettings: typeof import('@lucide/vue')['Settings']
     LucideSun: typeof import('@lucide/vue')['Sun']

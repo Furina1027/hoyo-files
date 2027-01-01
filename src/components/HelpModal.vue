@@ -1,7 +1,10 @@
 <script setup lang="ts">
+import { useEscape } from '@/composables/useEscape'
 import { GameList } from '@/constants/core'
 
 const emit = defineEmits<{ close: [] }>()
+
+useEscape(() => emit('close'))
 
 const domains = GameList.flatMap(g => g.domains)
 

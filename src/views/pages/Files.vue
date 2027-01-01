@@ -6,6 +6,7 @@ import {
   useGameDataRevision,
   useGameVersions,
 } from '@/api/files'
+import { useCopy } from '@/composables/useCopy'
 import { useLatestRequest } from '@/composables/useLatestRequest'
 import { AUDIO_LANG_FILES, AUDIO_LANG_LABELS, GameList } from '@/constants/core'
 import { useDownload } from '@/store/download'
@@ -209,23 +210,7 @@ const packageEntries = computed<PackageEntry[]>(() => {
   return entries
 })
 
-const copyState = ref<Record<string, boolean>>({})
-
-async function copyUrl(url: string, key: string) {
-  await navigator.clipboard.writeText(url)
-  copyState.value[key] = true
-  setTimeout(() => {
-    copyState.value[key] = false
-  }, 2000)
-}
-
-async function copyMd5(md5: string, key: string) {
-  await navigator.clipboard.writeText(md5)
-  copyState.value[key] = true
-  setTimeout(() => {
-    copyState.value[key] = false
-  }, 2000)
-}
+const { copy, copied, failed } = useCopy()
 
 const supportedAudioLangs = computed(() => {
   const game = GameList.find(g => g.id === gameId.value)
@@ -444,13 +429,11 @@ function onBrowserLoad() {
       <span>加载版本列表...</span>
     </div>
 
-    <div
+    <ErrorState
       v-else-if="versionsQuery.isError.value"
-      class="flex h-full items-center justify-center text-red-500"
-    >
-      <LucideAlertCircle class="mr-2 h-5 w-5" />
-      <span>加载失败</span>
-    </div>
+      message="版本列表加载失败"
+      :on-retry="() => versionsQuery.refetch()"
+    />
 
     <template v-else>
       <div class="shrink-0 border-b border-gray-200 bg-white px-4 py-3 dark:border-gray-700 dark:bg-gray-900">
@@ -539,10 +522,11 @@ function onBrowserLoad() {
                   <button
                     v-if="entry.md5"
                     class="flex items-center gap-1 text-xs text-gray-400 transition-colors hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300"
-                    :title="entry.md5"
-                    @click="copyMd5(entry.md5, `md5-${i}`)"
+                    :title="failed === `md5-${i}` ? '复制失败' : '复制 MD5'"
+                    @click="copy(entry.md5, `md5-${i}`)"
                   >
-                    <LucideCheck v-if="copyState[`md5-${i}`]" class="h-3 w-3 shrink-0 text-green-500" />
+                    <LucideCheck v-if="copied === `md5-${i}`" class="h-3 w-3 shrink-0 text-green-500" />
+                    <LucideAlertCircle v-else-if="failed === `md5-${i}`" class="h-3 w-3 shrink-0 text-red-500" />
                     <LucideHash v-else class="h-3 w-3 shrink-0" />
                     <span class="max-w-56 truncate font-mono">{{ entry.md5 }}</span>
                   </button>
@@ -553,11 +537,12 @@ function onBrowserLoad() {
               <button
                 class="flex items-center gap-1 rounded-md border border-gray-200 bg-gray-50 px-2.5 py-1.5 text-xs text-gray-600 transition-colors hover:bg-gray-100 focus:outline-none dark:border-gray-600 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600"
                 title="复制链接"
-                @click="copyUrl(entry.url, `${i}`)"
+                @click="copy(entry.url, `url-${i}`)"
               >
-                <LucideCheck v-if="copyState[`${i}`]" class="h-3.5 w-3.5 text-green-500" />
+                <LucideCheck v-if="copied === `url-${i}`" class="h-3.5 w-3.5 text-green-500" />
+                <LucideAlertCircle v-else-if="failed === `url-${i}`" class="h-3.5 w-3.5 text-red-500" />
                 <LucideCopy v-else class="h-3.5 w-3.5" />
-                {{ copyState[`${i}`] ? '已复制' : '复制链接' }}
+                {{ failed === `url-${i}` ? '复制失败' : copied === `url-${i}` ? '已复制' : '复制链接' }}
               </button>
               <a
                 :href="entry.url"
@@ -595,13 +580,11 @@ function onBrowserLoad() {
           <LucideLoader2 class="mr-2 h-5 w-5 animate-spin" />
           <span>加载 Chunk 信息...</span>
         </div>
-        <div
+        <ErrorState
           v-else-if="chunkQuery.isError.value"
-          class="flex h-full items-center justify-center text-red-500"
-        >
-          <LucideAlertCircle class="mr-2 h-5 w-5" />
-          <span>Chunk 信息加载失败</span>
-        </div>
+          message="Chunk 信息加载失败"
+          :on-retry="() => chunkQuery.refetch()"
+        />
         <template v-else-if="chunkQuery.data.value">
           <div class="mb-4 flex items-center gap-3">
             <span class="text-sm font-semibold text-gray-700 dark:text-gray-200">Build Id :</span>

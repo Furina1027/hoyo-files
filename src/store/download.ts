@@ -30,6 +30,8 @@ function makeId() {
 export const useDownload = defineStore('download', () => {
   const tasks = ref<DownloadTask[]>([])
   const isListOpen = ref(false)
+  // 用户手动关掉面板后不再被新任务自动弹开, 直到再次手动打开
+  const userClosed = ref(false)
   const controllers = new Map<string, AbortController>()
 
   const downloadingCount = computed(
@@ -41,16 +43,28 @@ export const useDownload = defineStore('download', () => {
   )
 
   function openList() {
-    isListOpen.value = true
+    if (!userClosed.value)
+      isListOpen.value = true
   }
   function closeList() {
     isListOpen.value = false
+    userClosed.value = true
   }
   function toggleList() {
-    isListOpen.value = !isListOpen.value
+    if (isListOpen.value) {
+      closeList()
+    }
+    else {
+      userClosed.value = false
+      isListOpen.value = true
+    }
   }
 
   function clearCompleted() {
+    for (const task of tasks.value) {
+      if (task.status === 'success' || task.status === 'failed' || task.status === 'cancelled')
+        releaseTaskData(task.id)
+    }
     tasks.value = tasks.value.filter(
       t => t.status !== 'success' && t.status !== 'failed' && t.status !== 'cancelled',
     )
@@ -76,14 +90,41 @@ export const useDownload = defineStore('download', () => {
     if (!task)
       return
     if (task.status === 'pending') {
+      // 保留任务数据, 允许之后重试或手动移除
       task.status = 'cancelled'
-      releaseTaskData(id)
       return
     }
     if (controllers.has(id)) {
       task.status = 'cancelled'
       controllers.get(id)?.abort()
     }
+  }
+
+  function isTerminalStatus(status: DownloadStatus) {
+    return status === 'success' || status === 'failed' || status === 'cancelled'
+  }
+
+  /** 失败/取消的任务重新入队; 任务数据在非成功路径上会保留 */
+  function retryTask(id: string) {
+    const task = tasks.value.find(t => t.id === id)
+    if (!task || (task.status !== 'failed' && task.status !== 'cancelled'))
+      return
+    // 取消后旧执行栈还没走到 finally, 此时重试会被旧 finally 误删新 controller
+    if (controllers.has(id))
+      return
+    task.status = 'pending'
+    task.error = undefined
+    task.progress = 0
+    processQueue()
+  }
+
+  /** 仅终态任务可移除, 同时释放其任务数据 */
+  function removeTask(id: string) {
+    const task = tasks.value.find(t => t.id === id)
+    if (!task || !isTerminalStatus(task.status))
+      return
+    releaseTaskData(id)
+    tasks.value = tasks.value.filter(t => t.id !== id)
   }
 
   function processQueue() {
@@ -153,12 +194,11 @@ export const useDownload = defineStore('download', () => {
       }
     }
     finally {
-      // 任务数据只增不删就会随失败/取消的次数单调上涨 (manifests 里还可能拖着
-      // vue-query 的响应式代理), 而这三个 Map 不是响应式, 界面上看不见、也没有
-      // 任何自动回收。executeTask 的 finally 是唯一覆盖成功/失败/取消/abort
-      // 全部出口的地方, 所以在这里统一清, 而不是散在各 run 函数的成功路径上。
       controllers.delete(task.id)
-      releaseTaskData(task.id)
+      // 失败/取消保留任务数据, 供重试复用; 只有成功才在这里释放。
+      // 终态任务的残留数据由 removeTask / clearCompleted 显式清理。
+      if (task.status === 'success')
+        releaseTaskData(task.id)
       processQueue()
     }
   }
@@ -576,6 +616,8 @@ export const useDownload = defineStore('download', () => {
     toggleList,
     clearCompleted,
     cancelTask,
+    retryTask,
+    removeTask,
     addManifestJsonTask,
     addChunkFileTask,
     addUsmMkvExportTask,

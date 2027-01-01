@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { FileBrowserAudioOption, FileBrowserSource, GameFileRecord } from '@/types'
 import VirtualRows from '@/components/VirtualRows.vue'
+import { useEscape } from '@/composables/useEscape'
 import { formatBytes, highlightText } from '@/utils/file'
 
 type ChangeType = 'added' | 'changed' | 'deleted' | 'unchanged'
@@ -43,6 +44,18 @@ const emit = defineEmits<{
 const currentPath = ref<string[]>([])
 const changeTypeFilter = ref<Exclude<ChangeType, 'unchanged'> | null>(null)
 const selectedFilePath = ref<string | null>(null)
+// diff 模式下默认隐藏未变更文件, 只看差异
+const hideUnchanged = ref(true)
+
+useEscape(() => {
+  selectedFilePath.value = null
+}, () => selectedFilePath.value !== null)
+
+const searchInputRef = ref<HTMLInputElement | null>(null)
+
+function scrollFocusedIntoView(event: FocusEvent) {
+  (event.currentTarget as HTMLElement | null)?.scrollIntoView({ block: 'nearest' })
+}
 
 const sourceA = computed(() => props.sourceA)
 const sourceB = computed(() => props.sourceB ?? null)
@@ -72,6 +85,11 @@ onScopeDispose(() => {
   if (searchDebounceTimer)
     clearTimeout(searchDebounceTimer)
 })
+
+function clearSearch() {
+  searchQuery.value = ''
+  nextTick(() => searchInputRef.value?.focus())
+}
 
 // 只在"数据集真的换了"时重置浏览状态。
 // 只依赖 version(数据集身份): 切版本一定会命中; 而增删语音包、重新加载同版本
@@ -319,9 +337,17 @@ const currentDirItems = computed(() => {
     const child = directoryIndex.value.get(prefix + name)!
     if (isDiffMode.value && filter && !child.diffStats[filter])
       return []
+    if (isDiffMode.value && hideUnchanged.value && child.diffStats.added + child.diffStats.changed + child.diffStats.deleted === 0)
+      return []
     return [{ name, normalStats: isDiffMode.value ? null : { directObjectCount: child.files.length + child.folders.size, totalSize: child.totalSize }, diffStats: isDiffMode.value ? child.diffStats : null }]
   })
-  const files = (node?.files ?? []).filter(file => !isDiffMode.value || !filter || file.changeType === filter)
+  const files = (node?.files ?? []).filter((file) => {
+    if (isDiffMode.value && filter && file.changeType !== filter)
+      return false
+    if (isDiffMode.value && hideUnchanged.value && file.changeType === 'unchanged')
+      return false
+    return true
+  })
   return { folders, files }
 })
 
@@ -341,6 +367,8 @@ const flatResults = computed<BrowserFileItem[]>(() => {
 
   return browserFiles.value.filter((file) => {
     if (isDiffMode.value && changeTypeFilter.value && file.changeType !== changeTypeFilter.value)
+      return false
+    if (isDiffMode.value && hideUnchanged.value && file.changeType === 'unchanged')
       return false
     if (!query)
       return true
@@ -393,11 +421,23 @@ const diffFileInfoPanels = computed<FileInfoPanelItem[]>(() => {
         <div class="relative flex-1">
           <LucideSearch class="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" />
           <input
+            ref="searchInputRef"
             v-model="searchQuery"
             type="text"
             placeholder="搜索文件"
-            class="w-full rounded-lg border border-gray-200 bg-white py-1.5 pl-7 pr-3 text-sm text-gray-700 placeholder-gray-400 focus:border-blue-400 focus:outline-none dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:placeholder-gray-500"
+            data-search-input
+            class="w-full rounded-lg border border-gray-200 bg-white py-1.5 pl-7 pr-8 text-sm text-gray-700 placeholder-gray-400 focus:border-blue-400 focus:outline-none dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:placeholder-gray-500"
           >
+          <button
+            v-if="searchQuery"
+            type="button"
+            class="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
+            aria-label="清空搜索"
+            title="清空搜索"
+            @click="clearSearch()"
+          >
+            <LucideX class="h-3.5 w-3.5" />
+          </button>
         </div>
         <template v-if="audioOptions.length">
           <div class="h-4 w-px bg-gray-200 dark:bg-gray-700" />
@@ -453,6 +493,17 @@ const diffFileInfoPanels = computed<FileInfoPanelItem[]>(() => {
         >
           <LucideTrash2 class="h-3 w-3" />删除 {{ diffStats.deleted }}
         </button>
+        <button
+          type="button"
+          class="flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium transition-colors focus:outline-none"
+          :class="hideUnchanged
+            ? 'bg-gray-800 text-white dark:bg-gray-200 dark:text-gray-900'
+            : 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700'"
+          :aria-pressed="hideUnchanged"
+          @click="hideUnchanged = !hideUnchanged"
+        >
+          隐藏未变更
+        </button>
         <div class="flex items-center gap-1.5 text-xs text-gray-500 dark:text-gray-400">
           <span class="text-gray-400 dark:text-gray-500">{{ formatBytes(diffStats.totalSizeA) }}</span>
           <LucideArrowRight class="h-3 w-3 shrink-0" />
@@ -494,19 +545,11 @@ const diffFileInfoPanels = computed<FileInfoPanelItem[]>(() => {
         <span>{{ isDiffMode ? '加载对比文件列表...' : '加载文件列表...' }}</span>
       </div>
 
-      <div
+      <ErrorState
         v-else-if="error"
-        class="flex flex-1 flex-col items-center justify-center gap-2 text-red-500"
-      >
-        <LucideAlertCircle class="h-6 w-6" />
-        <span class="text-sm">{{ isDiffMode ? '文件对比加载失败' : '文件列表加载失败' }}</span>
-        <button
-          class="rounded-md border border-red-300 px-3 py-1 text-xs hover:bg-red-50 dark:border-red-700 dark:hover:bg-red-900/20"
-          @click="emit('load')"
-        >
-          重试
-        </button>
-      </div>
+        :message="isDiffMode ? '文件对比加载失败' : '文件列表加载失败'"
+        :on-retry="() => emit('load')"
+      />
 
       <template v-else-if="browserFiles.length">
         <template v-if="shouldUseFlatList">
@@ -516,9 +559,14 @@ const diffFileInfoPanels = computed<FileInfoPanelItem[]>(() => {
           <VirtualRows v-if="flatResults.length" :items="flatResults" :item-key="file => file.remoteName" :row-height="40">
             <template #default="{ item: file }">
               <div
-                class="flex h-full cursor-pointer items-center gap-2 border-b border-gray-100 px-3 py-2 text-sm hover:bg-gray-50 dark:border-gray-800 dark:hover:bg-gray-800/60"
+                role="button"
+                tabindex="0"
+                class="flex h-full cursor-pointer items-center gap-2 border-b border-gray-100 px-3 py-2 text-sm hover:bg-gray-50 focus-visible:bg-gray-50 dark:border-gray-800 dark:hover:bg-gray-800/60"
                 :class="selectedFile?.remoteName === file.remoteName ? 'bg-blue-50 dark:bg-blue-900/20' : ''"
                 @click="selectFile(file)"
+                @keydown.enter.prevent="selectFile(file)"
+                @keydown.space.prevent="selectFile(file)"
+                @focus="scrollFocusedIntoView"
               >
                 <LucideFile class="h-4 w-4 shrink-0 text-gray-400" />
                 <span class="min-w-0 truncate text-xs" :title="file.remoteName" :class="getFileColor(file.changeType)" v-html="highlightText(file.remoteName, searchQuery)" />
@@ -555,8 +603,13 @@ const diffFileInfoPanels = computed<FileInfoPanelItem[]>(() => {
             <template #default="{ item: row }">
               <div
                 v-if="row.folder"
-                class="flex h-full cursor-pointer items-center gap-2 border-b border-gray-100 px-3 py-2 hover:bg-gray-50 dark:border-gray-800 dark:hover:bg-gray-800/60"
+                role="button"
+                tabindex="0"
+                class="flex h-full cursor-pointer items-center gap-2 border-b border-gray-100 px-3 py-2 hover:bg-gray-50 focus-visible:bg-gray-50 dark:border-gray-800 dark:hover:bg-gray-800/60"
                 @click="enterFolder(row.folder.name)"
+                @keydown.enter.prevent="enterFolder(row.folder.name)"
+                @keydown.space.prevent="enterFolder(row.folder.name)"
+                @focus="scrollFocusedIntoView"
               >
                 <LucideFolder class="h-4 w-4 shrink-0 text-yellow-400" />
                 <span
@@ -593,9 +646,14 @@ const diffFileInfoPanels = computed<FileInfoPanelItem[]>(() => {
 
               <div
                 v-else-if="row.file"
-                class="flex h-full cursor-pointer items-center gap-2 border-b border-gray-100 px-3 py-2 hover:bg-gray-50 dark:border-gray-800 dark:hover:bg-gray-800/60"
+                role="button"
+                tabindex="0"
+                class="flex h-full cursor-pointer items-center gap-2 border-b border-gray-100 px-3 py-2 hover:bg-gray-50 focus-visible:bg-gray-50 dark:border-gray-800 dark:hover:bg-gray-800/60"
                 :class="selectedFile?.remoteName === row.file.remoteName ? 'bg-blue-50 dark:bg-blue-900/20' : ''"
                 @click="selectFile(row.file)"
+                @keydown.enter.prevent="selectFile(row.file)"
+                @keydown.space.prevent="selectFile(row.file)"
+                @focus="scrollFocusedIntoView"
               >
                 <LucideFile class="h-4 w-4 shrink-0 text-gray-400" />
                 <div class="min-w-0 flex-1">
@@ -636,7 +694,7 @@ const diffFileInfoPanels = computed<FileInfoPanelItem[]>(() => {
 
     <div
       v-if="selectedFile"
-      class="fixed inset-0 z-50 flex flex-col border-l border-gray-200 bg-gray-50 dark:border-gray-700 dark:bg-gray-800 md:relative md:inset-auto md:z-auto md:w-80 md:shrink-0 md:dark:bg-gray-800/30"
+      class="fixed inset-0 z-50 flex flex-col border-l border-gray-200 bg-gray-50 dark:border-gray-700 dark:bg-gray-800 lg:relative lg:inset-auto lg:z-auto lg:w-80 lg:shrink-0 lg:dark:bg-gray-800/30"
     >
       <div class="flex items-center justify-between border-b border-gray-200 px-3 py-2 dark:border-gray-700">
         <div class="flex items-center gap-2">
@@ -651,6 +709,7 @@ const diffFileInfoPanels = computed<FileInfoPanelItem[]>(() => {
         </div>
         <button
           class="rounded p-0.5 text-gray-400 hover:text-gray-600 focus:outline-none dark:hover:text-gray-200"
+          aria-label="关闭详情"
           @click="selectedFilePath = null"
         >
           <LucideX class="h-4 w-4" />

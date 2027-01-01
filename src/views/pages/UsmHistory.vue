@@ -5,6 +5,8 @@ import type { UsmKeyMap, UsmVersionKeyMap } from '@/utils/usmKey'
 import { fetchChunkInfo, useGameVersions } from '@/api/files'
 import { useUsmHistory } from '@/api/usm'
 import VirtualRows from '@/components/VirtualRows.vue'
+import { useCopy } from '@/composables/useCopy'
+import { useEscape } from '@/composables/useEscape'
 import { API_BASE, GameList } from '@/constants/core'
 import { useDownload } from '@/store/download'
 import { useSettings } from '@/store/settings'
@@ -267,6 +269,13 @@ const latestVersionStats = computed(() => {
 })
 
 const searchQuery = ref('')
+const searchInputRef = ref<HTMLInputElement | null>(null)
+const { copy, copied, failed } = useCopy()
+
+function clearSearch() {
+  searchQuery.value = ''
+  nextTick(() => searchInputRef.value?.focus())
+}
 // 搜索防抖: 两千多条记录的全量过滤+排序每敲一个键跑一遍, 输入会被拖卡
 const debouncedQuery = ref('')
 let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null
@@ -282,6 +291,11 @@ onScopeDispose(() => {
     clearTimeout(searchDebounceTimer)
 })
 const sortMode = ref<'name-asc' | 'name-desc' | 'version-asc' | 'version-desc'>('name-asc')
+
+// 状态筛选 chip: 可播放 / 仅本地(CDN 已下架) / 已删除
+const playableOnly = ref(false)
+const localOnly = ref(false)
+const deletedOnly = ref(false)
 
 const sortOptions = [
   { value: 'name-asc', label: '文件名升序' },
@@ -528,6 +542,32 @@ function isLocalOnly(file: ProcessedFile): boolean {
   return localUsmPaths.value.has(file.path) && !hasCdnResource(file)
 }
 
+// displayFiles 只做搜索/排序; 状态筛选依赖后文计算的 playableSet/localUsmPaths, 单独串一层
+const listedFiles = computed(() => displayFiles.value.filter((file) => {
+  if (playableOnly.value && !isFilePlayable(file))
+    return false
+  if (localOnly.value && !isLocalOnly(file))
+    return false
+  if (deletedOnly.value && file.state !== 'DELETED')
+    return false
+  return true
+}))
+
+function clearSelectedFile() {
+  selectedFilePath.value = null
+}
+
+function scrollFocusedIntoView(event: FocusEvent) {
+  (event.currentTarget as HTMLElement | null)?.scrollIntoView({ block: 'nearest' })
+}
+
+function retryLoad() {
+  void versionsQuery.refetch()
+  void historyQuery.refetch()
+}
+
+useEscape(clearSelectedFile, () => selectedFilePath.value !== null)
+
 function localSourceOf(file: ProcessedFile) {
   return localUsmInfo.value[file.path] ?? null
 }
@@ -659,13 +699,11 @@ function onExportMkv(
       <span>加载中...</span>
     </div>
 
-    <div
+    <ErrorState
       v-else-if="versionsQuery.isError.value || historyQuery.isError.value"
-      class="flex h-full items-center justify-center text-red-500"
-    >
-      <LucideAlertCircle class="mr-2 h-5 w-5" />
-      <span>数据加载失败，请重试</span>
-    </div>
+      message="数据加载失败，请重试"
+      :on-retry="retryLoad"
+    />
 
     <template v-else>
       <div class="flex shrink-0 items-center gap-6 border-b border-gray-200 bg-white px-4 py-3 dark:border-gray-700 dark:bg-gray-900">
@@ -702,15 +740,27 @@ function onExportMkv(
 
       <div class="flex min-h-0 flex-1 overflow-hidden">
         <div class="flex min-w-0 flex-1 flex-col border-r border-gray-200 dark:border-gray-700">
-          <div class="flex shrink-0 items-center gap-2 border-b border-gray-200 bg-gray-50 px-3 py-2 dark:border-gray-700 dark:bg-gray-800/50">
-            <div class="relative flex-1">
+          <div class="flex shrink-0 flex-wrap items-center gap-2 border-b border-gray-200 bg-gray-50 px-3 py-2 dark:border-gray-700 dark:bg-gray-800/50">
+            <div class="relative min-w-40 flex-1">
               <LucideSearch class="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" />
               <input
+                ref="searchInputRef"
                 v-model="searchQuery"
                 type="text"
                 placeholder="搜索文件"
-                class="w-full rounded-lg border border-gray-200 bg-white py-1.5 pl-7 pr-3 text-sm text-gray-700 placeholder-gray-400 focus:border-blue-400 focus:outline-none dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:placeholder-gray-500"
+                data-search-input
+                class="w-full rounded-lg border border-gray-200 bg-white py-1.5 pl-7 pr-8 text-sm text-gray-700 placeholder-gray-400 focus:border-blue-400 focus:outline-none dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:placeholder-gray-500"
               >
+              <button
+                v-if="searchQuery"
+                type="button"
+                class="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
+                aria-label="清空搜索"
+                title="清空搜索"
+                @click="clearSearch()"
+              >
+                <LucideX class="h-3.5 w-3.5" />
+              </button>
             </div>
             <DropdownSelect
               v-model="selectedVersion"
@@ -720,7 +770,42 @@ function onExportMkv(
               v-model="sortMode"
               :options="sortOptions"
             />
-            <span class="shrink-0 text-xs text-gray-400 dark:text-gray-500">{{ displayFiles.length.toLocaleString() }} 条记录</span>
+            <div class="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                class="rounded-full px-2 py-0.5 text-xs font-medium transition-colors"
+                :class="playableOnly
+                  ? 'bg-gray-800 text-white dark:bg-gray-200 dark:text-gray-900'
+                  : 'bg-gray-100 text-gray-500 hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-400 dark:hover:bg-gray-700'"
+                :aria-pressed="playableOnly"
+                @click="playableOnly = !playableOnly"
+              >
+                可播放
+              </button>
+              <button
+                type="button"
+                class="rounded-full px-2 py-0.5 text-xs font-medium transition-colors"
+                :class="localOnly
+                  ? 'bg-gray-800 text-white dark:bg-gray-200 dark:text-gray-900'
+                  : 'bg-gray-100 text-gray-500 hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-400 dark:hover:bg-gray-700'"
+                :aria-pressed="localOnly"
+                @click="localOnly = !localOnly"
+              >
+                仅本地
+              </button>
+              <button
+                type="button"
+                class="rounded-full px-2 py-0.5 text-xs font-medium transition-colors"
+                :class="deletedOnly
+                  ? 'bg-gray-800 text-white dark:bg-gray-200 dark:text-gray-900'
+                  : 'bg-gray-100 text-gray-500 hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-400 dark:hover:bg-gray-700'"
+                :aria-pressed="deletedOnly"
+                @click="deletedOnly = !deletedOnly"
+              >
+                已删除
+              </button>
+            </div>
+            <span class="shrink-0 text-xs text-gray-400 dark:text-gray-500">{{ listedFiles.length.toLocaleString() }} 条记录</span>
           </div>
 
           <div
@@ -777,22 +862,27 @@ function onExportMkv(
 
           <!-- 虚拟列表: 绝区零 2726 行全量渲染会把滚动和搜索拖卡; 行高固定 64px (h-16) -->
           <div
-            v-if="displayFiles.length === 0"
+            v-if="listedFiles.length === 0"
             class="flex flex-1 items-center justify-center text-gray-400 dark:text-gray-500"
           >
             <span class="text-sm">无匹配文件</span>
           </div>
           <VirtualRows
             v-else
-            :items="displayFiles"
+            :items="listedFiles"
             :item-key="file => file.path"
             :row-height="64"
           >
             <template #default="{ item: file }">
-              <button
-                class="flex h-full w-full items-center gap-3 border-b border-gray-100 px-3 text-left transition-colors hover:bg-gray-100 dark:border-gray-800 dark:hover:bg-gray-800/50"
+              <div
+                role="button"
+                tabindex="0"
+                class="flex h-full w-full cursor-pointer items-center gap-3 border-b border-gray-100 px-3 text-left transition-colors hover:bg-gray-100 focus-visible:bg-gray-100 dark:border-gray-800 dark:hover:bg-gray-800/50"
                 :class="selectedFile?.path === file.path ? 'bg-blue-100! dark:bg-blue-900/20!' : ''"
                 @click="selectFile(file)"
+                @keydown.enter.prevent="selectFile(file)"
+                @keydown.space.prevent="selectFile(file)"
+                @focus="scrollFocusedIntoView"
               >
                 <LucideFileVideo class="h-4 w-4 shrink-0 text-blue-400" />
                 <div class="min-w-0 flex-1">
@@ -852,7 +942,7 @@ function onExportMkv(
                     <span class="shrink-0">版本数 {{ file.versionCount }}</span>
                   </div>
                 </div>
-              </button>
+              </div>
             </template>
           </VirtualRows>
         </div>
@@ -860,8 +950,8 @@ function onExportMkv(
         <div
           class="flex flex-col bg-white dark:bg-gray-900"
           :class="selectedFile
-            ? 'fixed inset-0 z-50 md:relative md:inset-auto md:z-auto md:w-96 md:shrink-0'
-            : 'hidden md:flex md:w-96 md:shrink-0'"
+            ? 'fixed inset-0 z-50 lg:relative lg:inset-auto lg:z-auto lg:w-96 lg:shrink-0'
+            : 'hidden lg:flex lg:w-96 lg:shrink-0'"
         >
           <div
             v-if="!selectedFile"
@@ -887,12 +977,23 @@ function onExportMkv(
                       class="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium bg-red-100 text-red-600 dark:bg-red-900/30 dark:text-red-400"
                     >已删除</span>
                   </div>
-                  <p class="mt-1 break-all text-[11px] text-gray-400 dark:text-gray-500">
-                    {{ selectedFile.path }}
-                  </p>
+                  <div class="mt-1 flex items-start gap-1">
+                    <p class="min-w-0 flex-1 break-all text-[11px] text-gray-400 dark:text-gray-500">
+                      {{ selectedFile.path }}
+                    </p>
+                    <button
+                      type="button"
+                      class="shrink-0 rounded px-1 py-0.5 text-[10px] text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-700 dark:hover:text-gray-200"
+                      :title="failed === 'path' ? '复制失败' : '复制路径'"
+                      @click="copy(selectedFile.path, 'path')"
+                    >
+                      {{ copied === 'path' ? '已复制' : failed === 'path' ? '复制失败' : '复制' }}
+                    </button>
+                  </div>
                 </div>
                 <button
-                  class="ml-auto shrink-0 rounded p-0.5 text-gray-400 hover:text-gray-600 focus:outline-none dark:hover:text-gray-200 md:hidden"
+                  class="ml-auto shrink-0 rounded p-0.5 text-gray-400 hover:text-gray-600 focus:outline-none dark:hover:text-gray-200 lg:hidden"
+                  aria-label="关闭详情"
                   @click="selectedFilePath = null"
                 >
                   <LucideX class="h-4 w-4" />
@@ -932,7 +1033,17 @@ function onExportMkv(
                       </div>
                       <div v-if="entry.md5" class="flex items-center justify-between gap-2">
                         <span class="shrink-0 text-xs text-gray-500 dark:text-gray-400">MD5</span>
-                        <span class="truncate font-mono text-xs text-gray-500 dark:text-gray-400">{{ entry.md5 }}</span>
+                        <span class="flex min-w-0 items-center gap-1">
+                          <span class="truncate font-mono text-xs text-gray-500 dark:text-gray-400">{{ entry.md5 }}</span>
+                          <button
+                            type="button"
+                            class="shrink-0 rounded px-1 py-0.5 text-[10px] text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-700 dark:hover:text-gray-200"
+                            :title="failed === `md5-${entry.version}` ? '复制失败' : '复制 MD5'"
+                            @click="copy(entry.md5, `md5-${entry.version}`)"
+                          >
+                            {{ copied === `md5-${entry.version}` ? '已复制' : failed === `md5-${entry.version}` ? '失败' : '复制' }}
+                          </button>
+                        </span>
                       </div>
                     </div>
                     <div class="mt-2 flex flex-wrap gap-1.5">
