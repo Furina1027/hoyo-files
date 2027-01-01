@@ -1,16 +1,12 @@
 <script setup lang="ts">
 import type DropdownSelect from '@/components/DropdownSelect.vue'
 import { GameList, PageList } from '@/constants/core'
-import { useDownload } from '@/store/download'
-import { useSettings } from '@/store/settings'
 
 const route = useRoute()
 const router = useRouter()
-const settings = useSettings()
-const download = useDownload()
 
-const currentGameId = computed(() => route.params.gameId as string)
-const currentPageId = computed(() => route.params.pageId as string)
+const currentGameId = computed(() => (route.params.gameId as string) ?? null)
+const currentPageId = computed(() => (route.params.pageId as string) ?? null)
 
 const currentGame = computed(() => GameList.find(g => g.id === currentGameId.value))
 const availablePages = computed(() =>
@@ -28,7 +24,7 @@ function selectGame(gameId: string | null) {
 }
 
 function selectPage(pageId: string | null) {
-  if (pageId)
+  if (pageId && currentGameId.value)
     router.push(`/${currentGameId.value}/${pageId}`)
 }
 </script>
@@ -74,37 +70,9 @@ function selectPage(pageId: string | null) {
 
       <div class="flex-1" />
 
-      <button
-        class="flex h-8 w-8 items-center justify-center rounded-lg text-gray-500 transition-colors hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-800"
-        title="切换主题模式"
-        @click="settings.cycleTheme()"
-      >
-        <LucideSun v-if="!settings.isDark" class="h-4.5 w-4.5" />
-        <LucideMoon v-else class="h-4.5 w-4.5" />
-      </button>
-
-      <button
-        class="relative flex h-8 w-8 items-center justify-center rounded-lg text-gray-500 transition-colors hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-800"
-        title="下载列表"
-        @click="download.toggleList()"
-      >
-        <LucideDownload class="h-4.5 w-4.5" />
-        <span
-          v-if="download.activeCount > 0"
-          class="absolute -right-0.5 -top-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-blue-500 text-[10px] font-bold text-white"
-        >{{ download.activeCount }}</span>
-      </button>
-
-      <button
-        class="flex h-8 w-8 items-center justify-center rounded-lg transition-colors"
-        :class="isSettingsPage
-          ? 'bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-100'
-          : 'text-gray-500 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-800'"
-        title="设置"
-        @click="router.push('/settings')"
-      >
-        <LucideSettings class="h-4.5 w-4.5" />
-      </button>
+      <ThemeToggleButton compact />
+      <DownloadToggleButton compact />
+      <SettingsButton compact />
     </div>
   </header>
 </template>

@@ -3,6 +3,7 @@ import { useSettings } from '@/store/settings'
 
 const route = useRoute()
 const settings = useSettings()
+const appError = ref<string | null>(null)
 
 onMounted(() => {
   settings.initTheme()
@@ -14,6 +15,22 @@ onUnmounted(() => {
 })
 
 const isGameView = computed(() => route.name === 'Game')
+
+// 路由切换时清掉上一次的渲染错误, 避免错误兜底一直挡住新页面
+watch(() => route.fullPath, () => {
+  appError.value = null
+})
+
+// 子组件渲染/生命周期抛错时兜底, 不再整页白屏
+onErrorCaptured((err) => {
+  console.error('[app] 页面渲染出错:', err)
+  appError.value = err instanceof Error ? err.message : String(err)
+  return false
+})
+
+function reloadPage() {
+  location.reload()
+}
 
 function isEditable(target: EventTarget | null) {
   if (!(target instanceof HTMLElement))
@@ -48,10 +65,28 @@ function onGlobalKeydown(event: KeyboardEvent) {
       <SidePageList v-if="isGameView" class="hidden md:flex" />
 
       <main class="flex-1 overflow-auto">
-        <RouterView />
+        <div
+          v-if="appError"
+          role="alert"
+          class="flex h-full flex-col items-center justify-center gap-3 p-6 text-center"
+        >
+          <LucideTriangleAlert class="h-8 w-8 text-red-500" />
+          <p class="text-sm font-medium text-red-600 dark:text-red-400">
+            页面出错：{{ appError }}
+          </p>
+          <button
+            type="button"
+            class="rounded-md bg-blue-500 px-3 py-1.5 text-sm font-medium text-white transition-colors hover:bg-blue-600"
+            @click="reloadPage"
+          >
+            重新加载
+          </button>
+        </div>
+        <RouterView v-else />
       </main>
     </div>
 
     <DownloadList />
+    <ToastHost />
   </div>
 </template>

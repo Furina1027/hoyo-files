@@ -1,10 +1,14 @@
 <script setup lang="ts">
+import { useDialogFocus } from '@/composables/useDialogFocus'
 import { useEscape } from '@/composables/useEscape'
 import { GameList } from '@/constants/core'
 
 const emit = defineEmits<{ close: [] }>()
 
 useEscape(() => emit('close'))
+
+const dialogRef = ref<HTMLElement | null>(null)
+useDialogFocus(dialogRef)
 
 const domains = GameList.flatMap(g => g.domains)
 
@@ -42,12 +46,21 @@ function downloadRules() {
   <Teleport to="body">
     <div class="fixed inset-0 z-[60] flex items-center justify-center p-4">
       <div class="absolute inset-0 bg-black/50" @click="emit('close')" />
-      <div class="relative w-full max-w-md rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-gray-700 dark:bg-gray-900">
+      <div
+        ref="dialogRef"
+        role="dialog"
+        aria-modal="true"
+        aria-label="解决 Failed to fetch 问题"
+        tabindex="-1"
+        class="relative w-full max-w-md rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-gray-700 dark:bg-gray-900"
+      >
         <div class="flex items-center gap-2 border-b border-gray-200 px-5 py-4 dark:border-gray-700">
           <LucideCircleHelp class="h-5 w-5 text-amber-500" />
           <span class="flex-1 font-semibold text-gray-800 dark:text-gray-100">解决 Failed to fetch 问题</span>
           <button
-            class="rounded-md p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-700 dark:hover:text-gray-200"
+            class="rounded-md p-1 text-gray-500 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-700 dark:hover:text-gray-200"
+            aria-label="关闭帮助"
+            title="关闭"
             @click="emit('close')"
           >
             <LucideX class="h-4 w-4" />

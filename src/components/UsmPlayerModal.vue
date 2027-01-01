@@ -2,6 +2,7 @@
 import type { ParsedFile } from '@/types'
 import type { UsmKeyEntry } from '@/utils/usm_demux'
 import { fetchChunkInfo } from '@/api/files'
+import { useDialogFocus } from '@/composables/useDialogFocus'
 import { useEscape } from '@/composables/useEscape'
 import { API_BASE, AUDIO_LANG_LABELS, GameList } from '@/constants/core'
 import { useSettings } from '@/store/settings'
@@ -1224,7 +1225,9 @@ async function retryPlayback() {
   void startStreaming()
 }
 
+const dialogRef = ref<HTMLElement | null>(null)
 useEscape(handleClose)
+useDialogFocus(dialogRef)
 
 onMounted(() => startStreaming())
 onUnmounted(cleanupPlayback)
@@ -1234,12 +1237,21 @@ onUnmounted(cleanupPlayback)
   <Teleport to="body">
     <div class="fixed inset-0 z-[60] flex items-center justify-center p-4">
       <div class="absolute inset-0 bg-black/70" @click="handleClose" />
-      <div class="relative flex w-full max-w-3xl flex-col rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-gray-700 dark:bg-gray-900">
+      <div
+        ref="dialogRef"
+        role="dialog"
+        aria-modal="true"
+        aria-label="USM 视频播放器"
+        tabindex="-1"
+        class="relative flex w-full max-w-3xl flex-col rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-gray-700 dark:bg-gray-900"
+      >
         <div class="flex items-center gap-2 border-b border-gray-200 px-5 py-3 dark:border-gray-700">
           <LucideFileVideo class="h-4 w-4 shrink-0 text-blue-500" />
           <span class="min-w-0 flex-1 truncate text-sm font-semibold text-gray-800 dark:text-gray-100">{{ filename }}</span>
           <button
-            class="shrink-0 rounded-md p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-700 dark:hover:text-gray-200"
+            class="shrink-0 rounded-md p-1 text-gray-500 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-700 dark:hover:text-gray-200"
+            aria-label="关闭播放器"
+            title="关闭"
             @click="handleClose"
           >
             <LucideX class="h-4 w-4" />
@@ -1294,12 +1306,12 @@ onUnmounted(cleanupPlayback)
                   :style="{ width: `${progress}%` }"
                 />
               </div>
-              <div class="flex items-center justify-between text-xs text-gray-400 dark:text-gray-500">
+              <div class="flex items-center justify-between text-xs text-gray-500">
                 <span>{{ progressLabel || '正在初始化...' }}</span>
                 <span>{{ progress }}%</span>
               </div>
               <div v-if="audioChannelList.length > 0" class="flex items-center gap-2 flex-wrap pt-0.5">
-                <span class="text-xs text-gray-400 dark:text-gray-500">音频通道</span>
+                <span class="text-xs text-gray-500">音频通道</span>
                 <button
                   v-for="ch in audioChannelList"
                   :key="ch"
@@ -1312,7 +1324,7 @@ onUnmounted(cleanupPlayback)
                   {{ getChannelLabel(ch) }}
                 </button>
                 <div class="ml-auto flex items-center gap-2">
-                  <span class="shrink-0 text-xs text-gray-400 dark:text-gray-500">音量</span>
+                  <span class="shrink-0 text-xs text-gray-500">音量</span>
                   <input
                     v-model.number="audioVolume"
                     type="range"
@@ -1321,10 +1333,10 @@ onUnmounted(cleanupPlayback)
                     step="0.01"
                     class="h-1 w-24 cursor-pointer accent-blue-500"
                   >
-                  <span class="w-8 text-right text-xs text-gray-400 dark:text-gray-500">{{ Math.round(audioVolume * 100) }}%</span>
+                  <span class="w-8 text-right text-xs text-gray-500">{{ Math.round(audioVolume * 100) }}%</span>
                 </div>
               </div>
-              <div v-if="audioStatusText" class="text-xs text-gray-400 dark:text-gray-500">
+              <div v-if="audioStatusText" class="text-xs text-gray-500">
                 {{ audioStatusText }}
               </div>
               <details class="text-xs text-orange-400 dark:text-orange-500">

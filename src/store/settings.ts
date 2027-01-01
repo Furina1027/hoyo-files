@@ -30,10 +30,16 @@ export const useSettings = defineStore('settings', () => {
     }
   }
 
+  let themeListenerBound = false
+
   function initTheme() {
     updateIsDark()
     applyTheme()
-    mediaQuery.addEventListener('change', onSystemChange)
+    // 监听只挂一次: App 重挂载时重复 addEventListener 会让系统主题变化回调叠加
+    if (!themeListenerBound) {
+      mediaQuery.addEventListener('change', onSystemChange)
+      themeListenerBound = true
+    }
   }
 
   function setTheme(t: Theme) {
@@ -42,8 +48,11 @@ export const useSettings = defineStore('settings', () => {
     applyTheme()
   }
 
+  // 三态循环: 跟随设备 → 亮色 → 暗色, 侧栏提示文案才能与状态一致
   function cycleTheme() {
-    setTheme(isDark.value ? 'light' : 'dark')
+    const order: Theme[] = ['device', 'light', 'dark']
+    const next = order[(order.indexOf(theme.value) + 1) % order.length]
+    setTheme(next)
   }
 
   return { theme, isDark, usmPlayerVolume, usmDefaultAudioLang, mkvExportLang, mkvAudioCodec, initTheme, setTheme, cycleTheme }

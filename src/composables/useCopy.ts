@@ -1,4 +1,5 @@
 import { onScopeDispose, ref } from 'vue'
+import { useToast } from '@/composables/useToast'
 
 /**
  * 统一复制入口: navigator.clipboard 在非安全上下文/无权限时会抛错或静默失败,
@@ -28,6 +29,7 @@ function fallbackCopy(text: string): boolean {
 export function useCopy(duration = 2000) {
   const copied = ref<string | null>(null)
   const failed = ref<string | null>(null)
+  const toast = useToast()
   let timer: ReturnType<typeof setTimeout> | null = null
 
   function clearTimer() {
@@ -62,6 +64,8 @@ export function useCopy(duration = 2000) {
     if (!ok)
       ok = fallbackCopy(text)
     flash(key, ok)
+    if (!ok)
+      toast.show('复制失败，请检查浏览器剪贴板权限', 'error')
     return ok
   }
 

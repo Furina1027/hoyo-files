@@ -423,7 +423,8 @@ function onBrowserLoad() {
   <div class="flex h-full flex-col overflow-hidden">
     <div
       v-if="versionsQuery.isPending.value"
-      class="flex h-full items-center justify-center text-gray-400 dark:text-gray-500"
+      aria-live="polite"
+      class="flex h-full items-center justify-center text-gray-500"
     >
       <LucideLoader2 class="mr-2 h-5 w-5 animate-spin" />
       <span>加载版本列表...</span>
@@ -482,7 +483,7 @@ function onBrowserLoad() {
         <button
           v-for="tab in availableTabs"
           :key="tab.id"
-          class="rounded-md px-3 py-1 text-sm font-medium transition-colors focus:outline-none"
+          class="rounded-md px-3 py-1 text-sm font-medium transition-colors"
           :class="activeTab === tab.id
             ? 'bg-white text-blue-600 shadow-sm dark:bg-gray-700 dark:text-blue-400'
             : 'text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200'"
@@ -496,7 +497,7 @@ function onBrowserLoad() {
         v-if="activeTab === 'packages'"
         class="min-h-0 flex-1 overflow-y-auto p-4"
       >
-        <div v-if="packageEntries.length === 0" class="flex h-full items-center justify-center text-gray-400 dark:text-gray-500">
+        <div v-if="packageEntries.length === 0" class="flex h-full items-center justify-center text-gray-500">
           <LucidePackageOpen class="mr-2 h-5 w-5" />
           <span>该版本无包数据</span>
         </div>
@@ -511,17 +512,17 @@ function onBrowserLoad() {
               <div class="min-w-0 flex-1">
                 <div class="flex items-center gap-2">
                   <span class="rounded-full bg-blue-100 px-2 py-0.5 text-xs font-medium text-blue-700 dark:bg-blue-900/30 dark:text-blue-300">{{ entry.label }}</span>
-                  <span v-if="entry.sublabel" class="text-xs text-gray-400 dark:text-gray-500">{{ entry.sublabel }}</span>
+                  <span v-if="entry.sublabel" class="text-xs text-gray-500">{{ entry.sublabel }}</span>
                   <span>{{ entry.name }}</span>
                 </div>
                 <div class="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5">
-                  <span class="flex items-center gap-1 text-xs text-gray-400 dark:text-gray-500">
+                  <span class="flex items-center gap-1 text-xs text-gray-500">
                     <LucideHardDrive class="h-3 w-3 shrink-0" />
                     {{ formatBytes(entry.size) }}
                   </span>
                   <button
                     v-if="entry.md5"
-                    class="flex items-center gap-1 text-xs text-gray-400 transition-colors hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300"
+                    class="flex items-center gap-1 text-xs text-gray-500 transition-colors hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300"
                     :title="failed === `md5-${i}` ? '复制失败' : '复制 MD5'"
                     @click="copy(entry.md5, `md5-${i}`)"
                   >
@@ -535,7 +536,7 @@ function onBrowserLoad() {
             </div>
             <div class="flex shrink-0 items-center gap-2">
               <button
-                class="flex items-center gap-1 rounded-md border border-gray-200 bg-gray-50 px-2.5 py-1.5 text-xs text-gray-600 transition-colors hover:bg-gray-100 focus:outline-none dark:border-gray-600 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600"
+                class="flex items-center gap-1 rounded-md border border-gray-200 bg-gray-50 px-2.5 py-1.5 text-xs text-gray-600 transition-colors hover:bg-gray-100 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600"
                 title="复制链接"
                 @click="copy(entry.url, `url-${i}`)"
               >
@@ -575,7 +576,8 @@ function onBrowserLoad() {
       >
         <div
           v-if="chunkQuery.isPending.value"
-          class="flex h-full items-center justify-center text-gray-400 dark:text-gray-500"
+          aria-live="polite"
+          class="flex h-full items-center justify-center text-gray-500"
         >
           <LucideLoader2 class="mr-2 h-5 w-5 animate-spin" />
           <span>加载 Chunk 信息...</span>
@@ -640,7 +642,7 @@ function onBrowserLoad() {
             >
               <div class="mb-3">
                 <span class="text-sm font-semibold text-gray-800 dark:text-gray-100">{{ manifest.category_name }}</span>
-                <span class="ml-2 text-xs text-gray-400 dark:text-gray-500">id : {{ manifest.category_id }}</span>
+                <span class="ml-2 text-xs text-gray-500">id : {{ manifest.category_id }}</span>
               </div>
               <div class="mb-2 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
                 <div class="rounded-md bg-gray-50 p-2 dark:bg-gray-700/50">
@@ -676,7 +678,7 @@ function onBrowserLoad() {
                   </p>
                 </div>
               </div>
-              <div class="text-xs text-gray-400 dark:text-gray-500">
+              <div class="text-xs text-gray-500">
                 <div>
                   <span class="mr-2">manifest id :</span>
                   <span class="break-all font-mono">{{ manifest.manifest.id }}</span>
@@ -698,7 +700,7 @@ function onBrowserLoad() {
                   下载 Manifest
                 </a>
                 <button
-                  class="flex items-center gap-1 rounded-md border border-gray-200 bg-gray-50 px-2.5 py-1.5 text-xs text-gray-600 transition-colors hover:bg-gray-100 focus:outline-none dark:border-gray-600 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600"
+                  class="flex items-center gap-1 rounded-md border border-gray-200 bg-gray-50 px-2.5 py-1.5 text-xs text-gray-600 transition-colors hover:bg-gray-100 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600"
                   @click="onDownloadManifestJson(manifest)"
                 >
                   <LucideFileJson class="h-3.5 w-3.5" />

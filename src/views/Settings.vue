@@ -3,6 +3,7 @@ import type { MkvAudioCodec, MkvExportLang, UsmAudioLang } from '@/store/setting
 import type { CacheStats, CacheUnavailable } from '@/utils/idb'
 import { useQueryClient } from '@tanstack/vue-query'
 import { invalidateGameData } from '@/api/files'
+import { useToast } from '@/composables/useToast'
 import { API_BASE, AUDIO_LANG_LABELS, GameList, ThemeOptions } from '@/constants/core'
 import { useSettings } from '@/store/settings'
 import { formatBytes } from '@/utils/file'
@@ -10,6 +11,7 @@ import { clearCache, getCacheStats } from '@/utils/idb'
 
 const settings = useSettings()
 const queryClient = useQueryClient()
+const toast = useToast()
 
 interface GameDataStatus {
   name: string
@@ -107,11 +109,17 @@ async function handleRefresh(gameId: string) {
     const res = await fetch(`${API_BASE}/api/refresh/${gameId}`, { method: 'POST' })
     const data = await res.json()
     refreshResults.value = { ...refreshResults.value, [gameId]: data }
-    if (res.ok)
+    if (res.ok) {
       await invalidateGameData(queryClient, gameId)
+      toast.show(`已刷新 ${data?.name || gameId}`, 'success')
+    }
+    else {
+      toast.show(`刷新 ${gameId} 失败: ${data?.error ?? `HTTP ${res.status}`}`, 'error')
+    }
   }
   catch (err) {
     refreshResults.value = { ...refreshResults.value, [gameId]: { error: (err as Error).message } }
+    toast.show(`刷新失败: ${(err as Error).message}`, 'error')
   }
   finally {
     const next2 = new Set(refreshing.value)
@@ -171,7 +179,7 @@ onMounted(() => {
 <template>
   <div class="flex min-h-full flex-col items-center justify-center gap-3 py-6">
     <div class="w-full max-w-sm rounded-xl bg-white p-4 shadow-sm dark:bg-gray-800">
-      <p class="mb-3 text-xs font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-500">
+      <p class="mb-3 text-xs font-semibold uppercase tracking-wider text-gray-500">
         设置
       </p>
       <div class="flex items-center gap-3 justify-between">
@@ -180,7 +188,7 @@ onMounted(() => {
           <button
             v-for="opt in ThemeOptions"
             :key="opt.value"
-            class="flex items-center gap-1.5 rounded-md px-2.5 py-1 text-sm transition-colors focus:outline-none"
+            class="flex items-center gap-1.5 rounded-md px-2.5 py-1 text-sm transition-colors"
             :class="settings.theme === opt.value
               ? 'bg-gray-100 font-medium text-gray-800 dark:bg-gray-700 dark:text-gray-100'
               : 'text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200'"
@@ -194,7 +202,7 @@ onMounted(() => {
     </div>
 
     <div class="w-full max-w-sm rounded-xl bg-white p-4 shadow-sm dark:bg-gray-800">
-      <p class="mb-3 text-xs font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-500">
+      <p class="mb-3 text-xs font-semibold uppercase tracking-wider text-gray-500">
         USM 播放
       </p>
       <div class="flex items-center gap-3 justify-between">
@@ -204,7 +212,7 @@ onMounted(() => {
     </div>
 
     <div class="w-full max-w-sm rounded-xl bg-white p-4 shadow-sm dark:bg-gray-800">
-      <p class="mb-3 text-xs font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-500">
+      <p class="mb-3 text-xs font-semibold uppercase tracking-wider text-gray-500">
         MKV 导出
       </p>
       <div class="flex items-center gap-3 justify-between">
@@ -219,7 +227,7 @@ onMounted(() => {
 
     <div class="w-full max-w-sm rounded-xl bg-white p-4 shadow-sm dark:bg-gray-800">
       <div class="mb-3 flex items-center justify-between">
-        <p class="text-xs font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-500">
+        <p class="text-xs font-semibold uppercase tracking-wider text-gray-500">
           数据管理
         </p>
         <button
@@ -231,7 +239,7 @@ onMounted(() => {
           刷新状态
         </button>
       </div>
-      <p class="mb-3 text-xs text-gray-400 dark:text-gray-500">
+      <p class="mb-3 text-xs text-gray-500">
         一键从官方接口更新当前版本数据与预下载差异
       </p>
 
@@ -253,7 +261,7 @@ onMounted(() => {
         </button>
       </div>
 
-      <div v-else-if="!gameStatuses" class="flex items-center gap-2 text-sm text-gray-400 dark:text-gray-500">
+      <div v-else-if="!gameStatuses" aria-live="polite" class="flex items-center gap-2 text-sm text-gray-500">
         <LucideLoader2 class="h-4 w-4 animate-spin" />
         <span>加载中...</span>
       </div>
@@ -270,7 +278,7 @@ onMounted(() => {
               <p class="text-sm font-medium text-gray-800 dark:text-gray-200">
                 {{ game.name }}
               </p>
-              <p class="text-xs text-gray-400 dark:text-gray-500">
+              <p class="text-xs text-gray-500">
                 {{ gameStatuses[game.id]?.versions ?? 0 }} 个版本
                 <template v-if="gameStatuses[game.id]?.latest_version">
                   · 最新 {{ gameStatuses[game.id]!.latest_version }}
@@ -298,12 +306,12 @@ onMounted(() => {
               type="text"
               :placeholder="`${game.name} 游戏根目录 (含 *_Data 文件夹的那一层)`"
               :title="`填写游戏根目录，例如 D:/Games/${game.name === '原神' ? 'Genshin Impact Game' : game.name === '崩坏：星穹铁道' ? 'Star Rail Game' : game.name === '星布谷地' ? 'PetitPlanet Game' : 'ZenlessZoneZero Game'}`"
-              class="min-w-0 flex-1 rounded-md border border-gray-300 bg-white px-2.5 py-1 text-xs text-gray-700 focus:border-blue-500 focus:outline-none dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200"
+              class="min-w-0 flex-1 rounded-md border border-gray-300 bg-white px-2.5 py-1 text-xs text-gray-700 focus:border-blue-500 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200"
               @change="saveGameDir(game.id)"
             >
             <button
               type="button"
-              class="shrink-0 rounded-md border border-blue-200 bg-blue-50 px-2 py-1 text-xs font-medium text-blue-600 transition-colors hover:bg-blue-100 focus:outline-none dark:border-blue-800/50 dark:bg-blue-900/20 dark:text-blue-400 dark:hover:bg-blue-900/30"
+              class="shrink-0 rounded-md border border-blue-200 bg-blue-50 px-2 py-1 text-xs font-medium text-blue-600 transition-colors hover:bg-blue-100 dark:border-blue-800/50 dark:bg-blue-900/20 dark:text-blue-400 dark:hover:bg-blue-900/30"
               @click="browseGameDir(game.id)"
             >
               浏览
@@ -316,7 +324,7 @@ onMounted(() => {
               保存
             </button>
           </div>
-          <p class="mt-1 text-[11px] leading-relaxed text-gray-400 dark:text-gray-500">
+          <p class="mt-1 text-[11px] leading-relaxed text-gray-500">
             用于预下载「修改文件」增量补丁，以及 USM 视频播放/导出/格式探测时优先读取本地游戏文件
             （本地文件通常比 CDN 更新，密钥按本地版本才能正确解密）。
           </p>
@@ -397,7 +405,7 @@ onMounted(() => {
     </div>
 
     <div class="w-full max-w-sm rounded-xl bg-white p-4 shadow-sm dark:bg-gray-800">
-      <p class="mb-3 text-xs font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-500">
+      <p class="mb-3 text-xs font-semibold uppercase tracking-wider text-gray-500">
         缓存管理
       </p>
       <p v-if="cacheStats && !cacheStats.available" class="text-sm font-medium text-red-500">
@@ -411,7 +419,7 @@ onMounted(() => {
           </span>
         </div>
         <button
-          class="flex w-full items-center justify-center gap-1.5 rounded-lg border border-red-200 px-3 py-1.5 text-sm text-red-500 transition-colors hover:bg-red-50 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 dark:border-red-800/50 dark:text-red-400 dark:hover:bg-red-900/20"
+          class="flex w-full items-center justify-center gap-1.5 rounded-lg border border-red-200 px-3 py-1.5 text-sm text-red-500 transition-colors hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-red-800/50 dark:text-red-400 dark:hover:bg-red-900/20"
           :disabled="isClearing || cacheStats.count === 0"
           @click="handleClearCache"
         >
@@ -420,7 +428,7 @@ onMounted(() => {
           {{ isClearing ? '清空中...' : '清空缓存' }}
         </button>
       </template>
-      <div v-else class="flex items-center gap-2 text-sm text-gray-400 dark:text-gray-500">
+      <div v-else aria-live="polite" class="flex items-center gap-2 text-sm text-gray-500">
         <LucideLoader2 class="h-4 w-4 animate-spin" />
         <span>加载中...</span>
       </div>

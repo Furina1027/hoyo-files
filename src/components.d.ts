@@ -12,6 +12,7 @@ export {}
 declare module 'vue' {
   export interface GlobalComponents {
     DownloadList: typeof import('./components/DownloadList.vue')['default']
+    DownloadToggleButton: typeof import('./components/layout/DownloadToggleButton.vue')['default']
     DropdownSelect: typeof import('./components/DropdownSelect.vue')['default']
     ErrorState: typeof import('./components/ErrorState.vue')['default']
     FileBrowser: typeof import('./components/FileBrowser.vue')['default']
@@ -44,6 +45,7 @@ declare module 'vue' {
     LucideHardDrive: typeof import('@lucide/vue')['HardDrive']
     LucideHash: typeof import('@lucide/vue')['Hash']
     LucideInbox: typeof import('@lucide/vue')['Inbox']
+    LucideInfo: typeof import('@lucide/vue')['Info']
     LucideLayers: typeof import('@lucide/vue')['Layers']
     LucideLink: typeof import('@lucide/vue')['Link']
     LucideLoader2: typeof import('@lucide/vue')['Loader2']
@@ -69,9 +71,12 @@ declare module 'vue' {
     NavBar: typeof import('./components/layout/NavBar.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
+    SettingsButton: typeof import('./components/layout/SettingsButton.vue')['default']
     SideGameList: typeof import('./components/layout/SideGameList.vue')['default']
     SidePageList: typeof import('./components/layout/SidePageList.vue')['default']
     TagBadge: typeof import('./components/TagBadge.vue')['default']
+    ThemeToggleButton: typeof import('./components/layout/ThemeToggleButton.vue')['default']
+    ToastHost: typeof import('./components/ToastHost.vue')['default']
     UsmPlayerModal: typeof import('./components/UsmPlayerModal.vue')['default']
     VirtualRows: typeof import('./components/VirtualRows.vue')['default']
   }

@@ -189,7 +189,7 @@ defineExpose({ close: () => close() })
     <button
       ref="triggerRef"
       type="button"
-      class="flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50 focus:outline-none dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
+      class="flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
       aria-haspopup="listbox"
       :aria-expanded="show"
       @click="toggle"
@@ -198,7 +198,7 @@ defineExpose({ close: () => close() })
       <slot name="trigger" :label="selectedLabel" :value="modelValue">
         {{ selectedLabel }}
       </slot>
-      <LucideChevronDown class="h-3.5 w-3.5 shrink-0 text-gray-400 transition-transform" :class="show ? 'rotate-180' : ''" />
+      <LucideChevronDown class="h-3.5 w-3.5 shrink-0 text-gray-500 transition-transform" :class="show ? 'rotate-180' : ''" />
     </button>
 
     <div v-if="show" class="fixed inset-0 z-30" @click="close(true)" />
@@ -214,7 +214,7 @@ defineExpose({ close: () => close() })
             v-model="filterQuery"
             type="text"
             placeholder="筛选..."
-            class="w-full min-w-40 rounded-md border border-gray-200 bg-white px-2 py-1 text-sm text-gray-700 placeholder-gray-400 focus:border-blue-400 focus:outline-none dark:border-gray-600 dark:bg-gray-900 dark:text-gray-200"
+            class="w-full min-w-40 rounded-md border border-gray-200 bg-white px-2 py-1 text-sm text-gray-700 placeholder-gray-400 focus:border-blue-400 dark:border-gray-600 dark:bg-gray-900 dark:text-gray-200"
             @keydown="onFilterKeydown"
           >
         </div>
@@ -228,7 +228,7 @@ defineExpose({ close: () => close() })
             <button
               type="button"
               role="option"
-              class="flex w-full items-center gap-2 px-3 py-2 text-sm transition-colors focus:outline-none"
+              class="flex w-full items-center gap-2 px-3 py-2 text-sm transition-colors"
               :class="[
                 modelValue === opt.value
                   ? 'text-blue-600 dark:text-blue-400'
@@ -244,7 +244,7 @@ defineExpose({ close: () => close() })
               </slot>
             </button>
           </li>
-          <li v-if="filteredOptions.length === 0" class="px-3 py-2 text-sm text-gray-400 dark:text-gray-500">
+          <li v-if="filteredOptions.length === 0" class="px-3 py-2 text-sm text-gray-500">
             无匹配项
           </li>
         </ul>

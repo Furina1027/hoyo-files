@@ -86,7 +86,7 @@ function navigateTo(pageId: string) {
 
 <template>
   <div class="h-full overflow-y-auto">
-    <div v-if="versionsQuery.isLoading.value" class="flex h-full items-center justify-center text-gray-400 dark:text-gray-500">
+    <div v-if="versionsQuery.isLoading.value" aria-live="polite" class="flex h-full items-center justify-center text-gray-500">
       <LucideLoaderCircle class="mr-2 h-6 w-6 animate-spin" />
       <span>加载版本列表...</span>
     </div>
@@ -154,15 +154,19 @@ function navigateTo(pageId: string) {
       </div>
 
       <div>
-        <h2 class="mb-3 text-sm font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-500">
+        <h2 class="mb-3 text-sm font-semibold uppercase tracking-wider text-gray-500">
           功能列表
         </h2>
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <button
+          <div
             v-for="page in otherPages"
             :key="page.id"
-            class="flex items-start gap-3 rounded-xl border border-gray-200 bg-white px-4 py-3.5 text-left transition-colors hover:border-gray-300 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:hover:border-gray-600 dark:hover:bg-gray-700/50"
+            role="button"
+            tabindex="0"
+            class="flex cursor-pointer items-start gap-3 rounded-xl border border-gray-200 bg-white px-4 py-3.5 text-left transition-colors hover:border-gray-300 hover:bg-gray-50 focus-visible:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:hover:border-gray-600 dark:hover:bg-gray-700/50"
             @click="navigateTo(page.id)"
+            @keydown.enter.prevent="navigateTo(page.id)"
+            @keydown.space.prevent="navigateTo(page.id)"
           >
             <div class="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-gray-100 dark:bg-gray-700">
               <component
@@ -178,7 +182,7 @@ function navigateTo(pageId: string) {
                 {{ PAGE_META[page.id]?.desc }}
               </p>
             </div>
-          </button>
+          </div>
         </div>
       </div>
     </div>

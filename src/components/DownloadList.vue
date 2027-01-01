@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { DownloadStatus } from '@/types'
+import { useDialogFocus } from '@/composables/useDialogFocus'
 import { useEscape } from '@/composables/useEscape'
 import { useDownload } from '@/store/download'
 
@@ -22,7 +23,7 @@ const STATUS_COLORS: Record<DownloadStatus, string> = {
   merging: 'bg-amber-100 text-amber-600 dark:bg-amber-900/40 dark:text-amber-300',
   success: 'bg-green-100 text-green-600 dark:bg-green-900/40 dark:text-green-300',
   failed: 'bg-red-100 text-red-600 dark:bg-red-900/40 dark:text-red-300',
-  cancelled: 'bg-gray-100 text-gray-400 dark:bg-gray-700 dark:text-gray-500',
+  cancelled: 'bg-gray-100 text-gray-500 dark:bg-gray-700 dark:text-gray-500',
 }
 
 function isActive(status: DownloadStatus) {
@@ -35,7 +36,9 @@ const hasCompleted = computed(() =>
 
 const showHelp = ref(false)
 
+const dialogRef = ref<HTMLElement | null>(null)
 useEscape(() => download.closeList(), () => download.isListOpen)
+useDialogFocus(dialogRef, () => download.isListOpen)
 </script>
 
 <template>
@@ -51,6 +54,11 @@ useEscape(() => download.closeList(), () => download.isListOpen)
         />
 
         <div
+          ref="dialogRef"
+          role="dialog"
+          aria-modal="true"
+          aria-label="下载列表"
+          tabindex="-1"
           class="absolute inset-x-0 bottom-0 flex max-h-[90vh] flex-col rounded-t-2xl border border-gray-200 bg-white shadow-2xl dark:border-gray-700 dark:bg-gray-900
           md:relative md:inset-auto md:max-h-[600px] md:rounded-xl md:border-0 md:border-r md:shadow-xl"
         >
@@ -63,13 +71,13 @@ useEscape(() => download.closeList(), () => download.isListOpen)
             >{{ download.activeCount }}</span>
             <button
               v-if="hasCompleted"
-              class="rounded-md px-2 py-1 text-xs text-gray-400 hover:bg-gray-100 hover:text-gray-600 focus:outline-none dark:hover:bg-gray-700 dark:hover:text-gray-200"
+              class="rounded-md px-2 py-1 text-xs text-gray-500 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-700 dark:hover:text-gray-200"
               @click="download.clearCompleted()"
             >
               清空已完成
             </button>
             <button
-              class="rounded-md p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-600 focus:outline-none dark:hover:bg-gray-700 dark:hover:text-gray-200"
+              class="rounded-md p-1 text-gray-500 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-700 dark:hover:text-gray-200"
               aria-label="关闭下载列表"
               title="关闭"
               @click="download.closeList()"
@@ -81,7 +89,7 @@ useEscape(() => download.closeList(), () => download.isListOpen)
           <div class="min-h-0 flex-1 overflow-y-auto" role="list">
             <div
               v-if="download.tasks.length === 0"
-              class="flex flex-col items-center justify-center gap-2 py-12 text-gray-400 dark:text-gray-500"
+              class="flex flex-col items-center justify-center gap-2 py-12 text-gray-500"
             >
               <LucideInbox class="h-8 w-8" />
               <p class="text-sm">
@@ -103,8 +111,8 @@ useEscape(() => download.closeList(), () => download.isListOpen)
                   />
                   <LucideCheckCircle2 v-else-if="task.status === 'success'" class="h-4 w-4 text-green-500" />
                   <LucideXCircle v-else-if="task.status === 'failed'" class="h-4 w-4 text-red-500" />
-                  <LucideCircleSlash v-else-if="task.status === 'cancelled'" class="h-4 w-4 text-gray-400" />
-                  <LucideClock v-else class="h-4 w-4 text-gray-400" />
+                  <LucideCircleSlash v-else-if="task.status === 'cancelled'" class="h-4 w-4 text-gray-500" />
+                  <LucideClock v-else class="h-4 w-4 text-gray-500" />
                 </div>
 
                 <div class="min-w-0 flex-1">
@@ -134,7 +142,7 @@ useEscape(() => download.closeList(), () => download.isListOpen)
                 <div class="flex shrink-0 items-center gap-1">
                   <button
                     v-if="isActive(task.status)"
-                    class="rounded p-1 text-gray-400 hover:bg-gray-100 hover:text-red-500 focus:outline-none dark:hover:bg-gray-700 dark:hover:text-red-400"
+                    class="rounded p-1 text-gray-500 hover:bg-gray-100 hover:text-red-500 dark:hover:bg-gray-700 dark:hover:text-red-400"
                     title="取消"
                     aria-label="取消任务"
                     @click="download.cancelTask(task.id)"
@@ -144,7 +152,7 @@ useEscape(() => download.closeList(), () => download.isListOpen)
                   <template v-else>
                     <button
                       v-if="task.status === 'failed' || task.status === 'cancelled'"
-                      class="flex items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium text-blue-600 hover:bg-blue-50 focus:outline-none dark:text-blue-400 dark:hover:bg-blue-900/30"
+                      class="flex items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-900/30"
                       title="重新下载"
                       aria-label="重试任务"
                       @click="download.retryTask(task.id)"
@@ -153,7 +161,7 @@ useEscape(() => download.closeList(), () => download.isListOpen)
                       重试
                     </button>
                     <button
-                      class="rounded p-1 text-gray-400 hover:bg-gray-100 hover:text-red-500 focus:outline-none dark:hover:bg-gray-700 dark:hover:text-red-400"
+                      class="rounded p-1 text-gray-500 hover:bg-gray-100 hover:text-red-500 dark:hover:bg-gray-700 dark:hover:text-red-400"
                       title="移除任务"
                       aria-label="移除任务"
                       @click="download.removeTask(task.id)"

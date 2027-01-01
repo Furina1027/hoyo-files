@@ -5,6 +5,7 @@ import { invalidateGameData } from '@/api/files'
 import { usePredownloadDir, usePredownloadSummary } from '@/api/predownload'
 import VirtualRows from '@/components/VirtualRows.vue'
 import { useEscape } from '@/composables/useEscape'
+import { useToast } from '@/composables/useToast'
 import { API_BASE } from '@/constants/core'
 import { downloadChunks } from '@/utils/chunk'
 import { createDownloadSink } from '@/utils/downloadFile'
@@ -14,6 +15,7 @@ import { compareSemver } from '@/utils/semver'
 const route = useRoute()
 const gameId = computed(() => route.params.gameId as string)
 const queryClient = useQueryClient()
+const toast = useToast()
 
 const summaryQuery = usePredownloadSummary(gameId)
 const refreshing = ref(false)
@@ -70,15 +72,22 @@ async function handleRefresh() {
       await invalidateGameData(queryClient, game)
     if (game !== gameId.value)
       return
-    if (data.error)
+    if (data.error) {
       refreshError.value = data.error
-    else if (data.predownload?.error)
+      toast.show(`刷新失败: ${data.error}`, 'error')
+    }
+    else if (data.predownload?.error) {
       refreshError.value = data.predownload.error
-    else
+      toast.show(`刷新失败: ${data.predownload.error}`, 'error')
+    }
+    else {
       refreshResult.value = data.predownload?.tag ? `已更新为预下载 ${data.predownload.tag}` : '已刷新 (当前无预下载)'
+      toast.show(refreshResult.value, 'success')
+    }
   }
   catch (err) {
     refreshError.value = (err as Error).message
+    toast.show(`刷新失败: ${(err as Error).message}`, 'error')
   }
   finally {
     refreshing.value = false
@@ -467,7 +476,8 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
   <div class="flex h-full flex-col overflow-hidden">
     <div
       v-if="summaryQuery.isPending.value"
-      class="flex h-full items-center justify-center text-gray-400 dark:text-gray-500"
+      aria-live="polite"
+      class="flex h-full items-center justify-center text-gray-500"
     >
       <LucideLoader2 class="mr-2 h-5 w-5 animate-spin" />
       <span>加载预下载数据...</span>
@@ -481,7 +491,7 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
 
     <div
       v-else-if="!summary"
-      class="flex h-full flex-col items-center justify-center gap-3 text-gray-400 dark:text-gray-500"
+      class="flex h-full flex-col items-center justify-center gap-3 text-gray-500"
     >
       <div class="flex items-center">
         <LucideCloudDownload class="mr-2 h-5 w-5" />
@@ -513,10 +523,10 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
             基于当前版本
             <span class="font-mono font-semibold">{{ summary.current_version }}</span>
           </span>
-          <span v-if="summary.build_id" class="font-mono text-xs text-gray-400 dark:text-gray-500">
+          <span v-if="summary.build_id" class="font-mono text-xs text-gray-500">
             build: {{ summary.build_id }}
           </span>
-          <span v-if="summary.generated_at" class="text-xs text-gray-400 dark:text-gray-500">
+          <span v-if="summary.generated_at" class="text-xs text-gray-500">
             生成于 {{ new Date(summary.generated_at).toLocaleString() }}
           </span>
           <span class="ml-auto flex items-center gap-2">
@@ -536,7 +546,7 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
 
         <!-- 旧版本 tag 切换 -->
         <div v-if="sortedTags.length > 1" class="mt-2.5 flex flex-wrap items-center gap-1.5">
-          <span class="text-xs text-gray-400 dark:text-gray-500">更新前版本:</span>
+          <span class="text-xs text-gray-500">更新前版本:</span>
           <button
             v-for="tag in sortedTags"
             :key="tag"
@@ -687,7 +697,7 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
               :style="{ width: `${downloadProgress.total > 0 ? Math.round(downloadProgress.processed / downloadProgress.total * 100) : 0}%` }"
             />
           </div>
-          <div class="mt-1 flex items-center gap-2 text-[11px] text-gray-400 dark:text-gray-500">
+          <div class="mt-1 flex items-center gap-2 text-[11px] text-gray-500">
             <LucideLoader2 class="h-3 w-3 animate-spin" />
             <span class="min-w-0 flex-1 truncate">
               <span :class="downloadProgress.kind === 'added' ? 'text-green-600 dark:text-green-400' : 'text-amber-600 dark:text-amber-400'">
@@ -698,7 +708,7 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
             <span v-if="downloadProgress.status === 'failed'" class="shrink-0 text-red-500">
               失败: {{ downloadProgress.error }}
             </span>
-            <span v-else-if="downloadProgress.status === 'skipped'" class="shrink-0 text-gray-400">
+            <span v-else-if="downloadProgress.status === 'skipped'" class="shrink-0 text-gray-500">
               已存在
             </span>
           </div>
@@ -718,7 +728,7 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
           <p v-for="err in downloadResult.errors.slice(0, 5)" :key="err.file" class="mt-0.5 text-red-500">
             {{ err.file }}: {{ err.error }}
           </p>
-          <p v-if="downloadResult.errors.length > 5" class="mt-0.5 text-gray-400">
+          <p v-if="downloadResult.errors.length > 5" class="mt-0.5 text-gray-500">
             另有 {{ downloadResult.errors.length - 5 }} 个失败未显示
           </p>
         </div>
@@ -727,19 +737,19 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
       <!-- 搜索与筛选 -->
       <div class="flex shrink-0 flex-wrap items-center gap-2 border-b border-gray-200 bg-white px-4 py-2.5 dark:border-gray-700 dark:bg-gray-900">
         <div class="relative">
-          <LucideSearch class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" />
+          <LucideSearch class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-500" />
           <input
             ref="searchInputRef"
             v-model="searchQuery"
             type="text"
             placeholder="搜索文件路径..."
             data-search-input
-            class="w-64 rounded-md border border-gray-300 bg-white py-1.5 pl-8 pr-8 text-sm text-gray-700 focus:border-blue-500 focus:outline-none dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200"
+            class="w-64 rounded-md border border-gray-300 bg-white py-1.5 pl-8 pr-8 text-sm text-gray-700 focus:border-blue-500 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200"
           >
           <button
             v-if="searchQuery"
             type="button"
-            class="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
+            class="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-gray-500 hover:text-gray-600 dark:hover:text-gray-200"
             aria-label="清空搜索"
             title="清空搜索"
             @click="clearSearch()"
@@ -760,8 +770,8 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
             {{ opt.label }}
           </button>
         </div>
-        <LucideLoader2 v-if="dirQuery.isFetching.value" class="h-3.5 w-3.5 shrink-0 animate-spin text-gray-400" aria-label="目录加载中" />
-        <span class="ml-auto text-xs text-gray-400 dark:text-gray-500">
+        <LucideLoader2 v-if="dirQuery.isFetching.value" class="h-3.5 w-3.5 shrink-0 animate-spin text-gray-500" aria-label="目录加载中" />
+        <span class="ml-auto text-xs text-gray-500">
           <template v-if="searchQuery.trim() && dirData?.total != null">共 {{ dirData.total }} 项 · 第 {{ Math.floor(searchOffset / SEARCH_PAGE_SIZE) + 1 }} 页</template>
           <template v-else>共 {{ visibleDirs.length + visibleFiles.length }} 项</template>
         </span>
@@ -788,7 +798,8 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
         <div class="flex min-w-0 flex-1 flex-col border-r border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-900">
           <div
             v-if="dirQuery.isPending.value"
-            class="flex h-full items-center justify-center text-gray-400 dark:text-gray-500"
+            aria-live="polite"
+            class="flex h-full items-center justify-center text-gray-500"
           >
             <LucideLoader2 class="mr-2 h-4 w-4 animate-spin" />
             <span>加载中...</span>
@@ -798,7 +809,7 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
             message="目录加载失败"
             :on-retry="() => dirQuery.refetch()"
           />
-          <div v-else-if="visibleDirs.length === 0 && visibleFiles.length === 0" class="flex h-full items-center justify-center text-gray-400 dark:text-gray-500">
+          <div v-else-if="visibleDirs.length === 0 && visibleFiles.length === 0" class="flex h-full items-center justify-center text-gray-500">
             <LucideFileSearch class="mr-2 h-5 w-5" />
             <span>没有匹配的文件</span>
           </div>
@@ -813,7 +824,7 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
                 根目录
               </button>
               <template v-for="(part, i) in currentPath" :key="i">
-                <LucideChevronRight class="h-3 w-3 text-gray-400" />
+                <LucideChevronRight class="h-3 w-3 text-gray-500" />
                 <button
                   class="font-medium text-gray-600 transition-colors hover:text-blue-500 dark:text-gray-300"
                   :class="i === currentPath.length - 1 ? 'cursor-default text-blue-500' : ''"
@@ -842,6 +853,7 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
                     class="h-3.5 w-3.5 shrink-0 cursor-pointer accent-blue-600"
                     :checked="selectedDirs.has([...currentPath, row.dir.name].join('/'))"
                     :disabled="row.dir.added + row.dir.modified === 0"
+                    :aria-label="`选择目录 ${row.dir.name}`"
                     @click.stop="toggleDir(row.dir.name)"
                   >
                   <LucideFolder class="h-4 w-4 shrink-0 text-yellow-400" />
@@ -853,7 +865,7 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
                     <span v-if="row.dir.modified" class="text-amber-600 dark:text-amber-400">~{{ row.dir.modified }}</span>
                     <span v-if="row.dir.deleted" class="text-red-500 dark:text-red-400">-{{ row.dir.deleted }}</span>
                   </div>
-                  <span class="ml-auto shrink-0 text-xs text-gray-400 dark:text-gray-500">
+                  <span class="ml-auto shrink-0 text-xs text-gray-500">
                     {{ formatBytes(row.dir.size) }}
                   </span>
                 </div>
@@ -874,9 +886,10 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
                     class="h-3.5 w-3.5 shrink-0 cursor-pointer accent-blue-600"
                     :checked="selectedFiles.has(row.file.file)"
                     :disabled="row.file.type === 'deleted'"
+                    :aria-label="`选择文件 ${row.file.file}`"
                     @click.stop="toggleFile(row.file.file)"
                   >
-                  <LucideFile class="h-4 w-4 shrink-0 text-gray-400" />
+                  <LucideFile class="h-4 w-4 shrink-0 text-gray-500" />
                   <span
                     class="rounded-full px-1.5 py-0.5 text-[10px] font-medium"
                     :class="TYPE_META[row.file.type].badge"
@@ -886,7 +899,7 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
                   <span class="min-w-0 flex-1 truncate text-sm text-gray-700 dark:text-gray-200">
                     {{ searchQuery.trim() ? row.file.file : getFilename(row.file.file) }}
                   </span>
-                  <span class="ml-auto shrink-0 text-xs text-gray-400 dark:text-gray-500">
+                  <span class="ml-auto shrink-0 text-xs text-gray-500">
                     {{ formatBytes(row.file.size) }}
                   </span>
                 </div>
@@ -911,7 +924,7 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
               </span>
             </div>
             <button
-              class="rounded p-0.5 text-gray-400 hover:text-gray-600 focus:outline-none dark:hover:text-gray-200"
+              class="rounded p-0.5 text-gray-500 hover:text-gray-600 dark:hover:text-gray-200"
               aria-label="关闭详情"
               @click="selectedFile = null"
             >
@@ -936,7 +949,7 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
                 <p class="text-sm font-semibold text-gray-800 dark:text-gray-100">
                   {{ formatBytes(selectedFile.size) }}
                 </p>
-                <p class="text-xs text-gray-400 dark:text-gray-500">
+                <p class="text-xs text-gray-500">
                   {{ selectedFile.size.toLocaleString() }} 字节
                 </p>
               </div>
@@ -957,14 +970,14 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
                 <p class="break-all text-xs text-gray-700 dark:text-gray-200">
                   {{ selectedFile.original_file }}
                 </p>
-                <p class="mt-0.5 text-xs text-gray-400 dark:text-gray-500">
+                <p class="mt-0.5 text-xs text-gray-500">
                   {{ formatBytes(selectedFile.original_size ?? null) }}
                 </p>
               </div>
 
               <div v-if="selectedFile.type !== 'deleted'" class="flex flex-col gap-2 pt-1">
                 <button
-                  class="flex items-center justify-center gap-1.5 rounded-md bg-blue-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-600 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 dark:bg-blue-600 dark:hover:bg-blue-700"
+                  class="flex items-center justify-center gap-1.5 rounded-md bg-blue-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-600 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-blue-600 dark:hover:bg-blue-700"
                   :disabled="downloading || singleDownloading.has(selectedFile.file)"
                   @click="handleSingleDownload(selectedFile.file)"
                 >

@@ -23,7 +23,7 @@ const CurrentPage = computed(() => {
 
 <template>
   <component :is="CurrentPage" v-if="CurrentPage" class="h-full w-full" />
-  <div v-else class="flex h-full items-center justify-center text-gray-400 dark:text-gray-500">
+  <div v-else class="flex h-full items-center justify-center text-gray-500">
     <span>页面不存在</span>
   </div>
 </template>

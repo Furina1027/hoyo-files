@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { ChunkManifest, FileBrowserSource, GameFileRecord, VersionData } from '@/types'
 import { fetchChunkInfo, fetchFileList, useGameDataRevision, useGameVersions } from '@/api/files'
+import { useToast } from '@/composables/useToast'
 import { AUDIO_LANG_FILES, AUDIO_LANG_LABELS, GameList } from '@/constants/core'
 import { useDownload } from '@/store/download'
 import { loadScopedManifests } from '@/utils/scopedManifests'
@@ -9,6 +10,7 @@ import { sortVersions } from '@/utils/semver'
 const route = useRoute()
 const gameId = computed(() => route.params.gameId as string)
 const download = useDownload()
+const toast = useToast()
 
 const versionsQuery = useGameVersions(gameId)
 const dataRevision = useGameDataRevision(gameId)
@@ -312,8 +314,10 @@ async function onDownloadChunkFile(payload: { file: GameFileRecord, version: str
     download.openList()
   }
   catch (error) {
-    if (!signal.aborted && gameId.value === game)
+    if (!signal.aborted && gameId.value === game) {
       chunkDownloadError.value = (error as Error).message
+      toast.show(`创建下载任务失败: ${(error as Error).message}`, 'error')
+    }
   }
 }
 
@@ -366,7 +370,8 @@ function onBrowserLoad() {
   <div class="flex h-full flex-col overflow-hidden">
     <div
       v-if="versionsQuery.isPending.value"
-      class="flex h-full items-center justify-center text-gray-400 dark:text-gray-500"
+      aria-live="polite"
+      class="flex h-full items-center justify-center text-gray-500"
     >
       <LucideLoader2 class="mr-2 h-5 w-5 animate-spin" />
       <span>加载版本列表...</span>
@@ -422,8 +427,9 @@ function onBrowserLoad() {
           </DropdownSelect>
 
           <button
-            class="rounded-md border border-gray-200 bg-gray-50 p-1.5 text-gray-500 transition-colors hover:bg-gray-100 focus:outline-none dark:border-gray-600 dark:bg-gray-700 dark:text-gray-400 dark:hover:bg-gray-600"
+            class="rounded-md border border-gray-200 bg-gray-50 p-1.5 text-gray-500 transition-colors hover:bg-gray-100 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-400 dark:hover:bg-gray-600"
             title="互换版本"
+            aria-label="互换版本"
             @click="swapDiffVersions"
           >
             <LucideArrowLeftRight class="h-3.5 w-3.5" />
@@ -437,7 +443,7 @@ function onBrowserLoad() {
 
       <div
         v-if="isSameVersion"
-        class="flex min-h-0 flex-1 items-center justify-center text-gray-400 dark:text-gray-500"
+        class="flex min-h-0 flex-1 items-center justify-center text-gray-500"
       >
         <LucideFiles class="mr-2 h-5 w-5" />
         <span>请选择两个不同的版本进行对比</span>
@@ -456,7 +462,7 @@ function onBrowserLoad() {
 
     <div
       v-else
-      class="flex h-full items-center justify-center text-gray-400 dark:text-gray-500"
+      class="flex h-full items-center justify-center text-gray-500"
     >
       <LucideFiles class="mr-2 h-5 w-5" />
       <span>至少需要两个版本才能进行文件对比</span>

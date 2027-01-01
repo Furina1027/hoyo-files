@@ -7,6 +7,7 @@ import { useUsmHistory } from '@/api/usm'
 import VirtualRows from '@/components/VirtualRows.vue'
 import { useCopy } from '@/composables/useCopy'
 import { useEscape } from '@/composables/useEscape'
+import { useToast } from '@/composables/useToast'
 import { API_BASE, GameList } from '@/constants/core'
 import { useDownload } from '@/store/download'
 import { useSettings } from '@/store/settings'
@@ -144,6 +145,7 @@ const changeTypeFilter = ref<ChangeType | null>(null)
 
 const usmRefreshing = ref(false)
 const usmRefreshResult = ref<string | null>(null)
+const toast = useToast()
 
 /** 对比最新两个版本的 pkg_version 清单, 更新 USM 历史 (新增/删除/修改) */
 async function handleRefreshUsmHistory() {
@@ -156,9 +158,11 @@ async function handleRefreshUsmHistory() {
       throw new Error(data.error)
     usmRefreshResult.value = `已更新: ${data.version} (对比 ${data.prev}) 新增 ${data.added} · 删除 ${data.deleted} · 修改 ${data.changed}`
     await historyQuery.refetch()
+    toast.show(usmRefreshResult.value, 'success')
   }
   catch (err) {
     usmRefreshResult.value = `更新失败: ${(err as Error).message}`
+    toast.show(usmRefreshResult.value, 'error')
   }
   finally {
     usmRefreshing.value = false
@@ -693,7 +697,8 @@ function onExportMkv(
   <div class="flex h-full flex-col overflow-hidden">
     <div
       v-if="versionsQuery.isPending.value || historyQuery.isPending.value"
-      class="flex h-full items-center justify-center text-gray-400 dark:text-gray-500"
+      aria-live="polite"
+      class="flex h-full items-center justify-center text-gray-500"
     >
       <LucideLoader2 class="mr-2 h-5 w-5 animate-spin" />
       <span>加载中...</span>
@@ -721,7 +726,7 @@ function onExportMkv(
           <span class="text-xs text-gray-500 dark:text-gray-400">总大小</span>
           <span class="text-sm font-semibold text-gray-800 dark:text-gray-100">{{ formatBytes(latestVersionStats.totalSize) }} / {{ formatBytes(allFilesTotalSize) }}</span>
         </div>
-        <div class="ml-auto flex items-center gap-2 text-xs text-gray-400 dark:text-gray-500">
+        <div class="ml-auto flex items-center gap-2 text-xs text-gray-500">
           <button
             class="flex items-center gap-1 rounded-md border border-blue-200 px-2 py-1 text-xs font-medium text-blue-600 transition-colors hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-blue-800/50 dark:text-blue-400 dark:hover:bg-blue-900/20"
             :disabled="usmRefreshing"
@@ -742,19 +747,19 @@ function onExportMkv(
         <div class="flex min-w-0 flex-1 flex-col border-r border-gray-200 dark:border-gray-700">
           <div class="flex shrink-0 flex-wrap items-center gap-2 border-b border-gray-200 bg-gray-50 px-3 py-2 dark:border-gray-700 dark:bg-gray-800/50">
             <div class="relative min-w-40 flex-1">
-              <LucideSearch class="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" />
+              <LucideSearch class="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-500" />
               <input
                 ref="searchInputRef"
                 v-model="searchQuery"
                 type="text"
                 placeholder="搜索文件"
                 data-search-input
-                class="w-full rounded-lg border border-gray-200 bg-white py-1.5 pl-7 pr-8 text-sm text-gray-700 placeholder-gray-400 focus:border-blue-400 focus:outline-none dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:placeholder-gray-500"
+                class="w-full rounded-lg border border-gray-200 bg-white py-1.5 pl-7 pr-8 text-sm text-gray-700 placeholder-gray-400 focus:border-blue-400 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:placeholder-gray-500"
               >
               <button
                 v-if="searchQuery"
                 type="button"
-                class="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
+                class="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-gray-500 hover:text-gray-600 dark:hover:text-gray-200"
                 aria-label="清空搜索"
                 title="清空搜索"
                 @click="clearSearch()"
@@ -805,7 +810,7 @@ function onExportMkv(
                 已删除
               </button>
             </div>
-            <span class="shrink-0 text-xs text-gray-400 dark:text-gray-500">{{ listedFiles.length.toLocaleString() }} 条记录</span>
+            <span class="shrink-0 text-xs text-gray-500">{{ listedFiles.length.toLocaleString() }} 条记录</span>
           </div>
 
           <div
@@ -817,7 +822,7 @@ function onExportMkv(
               <span class="font-semibold text-gray-700 dark:text-gray-200">{{ selectedVersion }}</span>
             </span>
             <button
-              class="flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium transition-colors focus:outline-none"
+              class="flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium transition-colors"
               :class="changeTypeFilter === 'added'
                 ? 'bg-green-500 text-white dark:bg-green-600'
                 : 'bg-green-100 text-green-700 hover:bg-green-200 dark:bg-green-900/30 dark:text-green-400 dark:hover:bg-green-900/50'"
@@ -826,7 +831,7 @@ function onExportMkv(
               <LucidePlus class="h-3 w-3" />新增 {{ versionStats.added }}
             </button>
             <button
-              class="flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium transition-colors focus:outline-none"
+              class="flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium transition-colors"
               :class="changeTypeFilter === 'changed'
                 ? 'bg-blue-500 text-white dark:bg-blue-600'
                 : 'bg-blue-100 text-blue-700 hover:bg-blue-200 dark:bg-blue-900/30 dark:text-blue-400 dark:hover:bg-blue-900/50'"
@@ -835,7 +840,7 @@ function onExportMkv(
               <LucideRefreshCw class="h-3 w-3" />变更 {{ versionStats.changed }}
             </button>
             <button
-              class="flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium transition-colors focus:outline-none"
+              class="flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium transition-colors"
               :class="changeTypeFilter === 'deleted'
                 ? 'bg-red-500 text-white dark:bg-red-600'
                 : 'bg-red-100 text-red-700 hover:bg-red-200 dark:bg-red-900/30 dark:text-red-400 dark:hover:bg-red-900/50'"
@@ -844,7 +849,7 @@ function onExportMkv(
               <LucideTrash2 class="h-3 w-3" />删除 {{ versionStats.deleted }}
             </button>
             <div class="flex items-center gap-1.5 text-xs text-gray-500 dark:text-gray-400">
-              <span class="text-gray-400 dark:text-gray-500">{{ formatBytes(versionStats.totalSizeBefore) }}</span>
+              <span class="text-gray-500">{{ formatBytes(versionStats.totalSizeBefore) }}</span>
               <LucideArrowRight class="h-3 w-3 shrink-0" />
               <span>{{ formatBytes(versionStats.totalSizeAfter) }}</span>
               <span
@@ -853,7 +858,7 @@ function onExportMkv(
                   ? 'text-green-600 dark:text-green-400'
                   : versionStats.sizeDiff < 0
                     ? 'text-red-500 dark:text-red-400'
-                    : 'text-gray-400 dark:text-gray-500'"
+                    : 'text-gray-500'"
               >
                 {{ versionStats.sizeDiff > 0 ? '+' : versionStats.sizeDiff < 0 ? '-' : '' }}{{ formatBytes(Math.abs(versionStats.sizeDiff)) }}
               </span>
@@ -863,7 +868,7 @@ function onExportMkv(
           <!-- 虚拟列表: 绝区零 2726 行全量渲染会把滚动和搜索拖卡; 行高固定 64px (h-16) -->
           <div
             v-if="listedFiles.length === 0"
-            class="flex flex-1 items-center justify-center text-gray-400 dark:text-gray-500"
+            class="flex flex-1 items-center justify-center text-gray-500"
           >
             <span class="text-sm">无匹配文件</span>
           </div>
@@ -923,7 +928,7 @@ function onExportMkv(
                             ? 'text-green-600 dark:text-green-400'
                             : file.versionSize - file.previousSize < 0
                               ? 'text-red-500 dark:text-red-400'
-                              : 'text-gray-400 dark:text-gray-500'"
+                              : 'text-gray-500'"
                         >
                           {{ file.versionSize - file.previousSize > 0 ? '+' : file.versionSize - file.previousSize < 0 ? '-' : '=' }}{{ formatBytes(Math.abs(file.versionSize - file.previousSize)) }}
                         </span>
@@ -978,12 +983,12 @@ function onExportMkv(
                     >已删除</span>
                   </div>
                   <div class="mt-1 flex items-start gap-1">
-                    <p class="min-w-0 flex-1 break-all text-[11px] text-gray-400 dark:text-gray-500">
+                    <p class="min-w-0 flex-1 break-all text-[11px] text-gray-500">
                       {{ selectedFile.path }}
                     </p>
                     <button
                       type="button"
-                      class="shrink-0 rounded px-1 py-0.5 text-[10px] text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-700 dark:hover:text-gray-200"
+                      class="shrink-0 rounded px-1 py-0.5 text-[10px] text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-700 dark:hover:text-gray-200"
                       :title="failed === 'path' ? '复制失败' : '复制路径'"
                       @click="copy(selectedFile.path, 'path')"
                     >
@@ -992,7 +997,7 @@ function onExportMkv(
                   </div>
                 </div>
                 <button
-                  class="ml-auto shrink-0 rounded p-0.5 text-gray-400 hover:text-gray-600 focus:outline-none dark:hover:text-gray-200 lg:hidden"
+                  class="ml-auto shrink-0 rounded p-0.5 text-gray-500 hover:text-gray-600 dark:hover:text-gray-200 lg:hidden"
                   aria-label="关闭详情"
                   @click="selectedFilePath = null"
                 >
@@ -1037,7 +1042,7 @@ function onExportMkv(
                           <span class="truncate font-mono text-xs text-gray-500 dark:text-gray-400">{{ entry.md5 }}</span>
                           <button
                             type="button"
-                            class="shrink-0 rounded px-1 py-0.5 text-[10px] text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-700 dark:hover:text-gray-200"
+                            class="shrink-0 rounded px-1 py-0.5 text-[10px] text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-700 dark:hover:text-gray-200"
                             :title="failed === `md5-${entry.version}` ? '复制失败' : '复制 MD5'"
                             @click="copy(entry.md5, `md5-${entry.version}`)"
                           >
@@ -1049,7 +1054,7 @@ function onExportMkv(
                     <div class="mt-2 flex flex-wrap gap-1.5">
                       <span
                         v-if="!entry.directDownloadUrl && !entry.bestChunkVersion && !localMatchesEntry(selectedFile!, entry)"
-                        class="text-xs text-gray-400 dark:text-gray-500"
+                        class="text-xs text-gray-500"
                       >
                         无可用资源
                       </span>

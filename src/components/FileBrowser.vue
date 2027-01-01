@@ -419,19 +419,19 @@ const diffFileInfoPanels = computed<FileInfoPanelItem[]>(() => {
     <div class="flex min-w-0 flex-1 flex-col border-r border-gray-200 dark:border-gray-700">
       <div class="flex shrink-0 items-center gap-2 border-b border-gray-200 bg-gray-50 px-3 py-2 dark:border-gray-700 dark:bg-gray-800/50">
         <div class="relative flex-1">
-          <LucideSearch class="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" />
+          <LucideSearch class="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-500" />
           <input
             ref="searchInputRef"
             v-model="searchQuery"
             type="text"
             placeholder="搜索文件"
             data-search-input
-            class="w-full rounded-lg border border-gray-200 bg-white py-1.5 pl-7 pr-8 text-sm text-gray-700 placeholder-gray-400 focus:border-blue-400 focus:outline-none dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:placeholder-gray-500"
+            class="w-full rounded-lg border border-gray-200 bg-white py-1.5 pl-7 pr-8 text-sm text-gray-700 placeholder-gray-400 focus:border-blue-400 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:placeholder-gray-500"
           >
           <button
             v-if="searchQuery"
             type="button"
-            class="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
+            class="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-gray-500 hover:text-gray-600 dark:hover:text-gray-200"
             aria-label="清空搜索"
             title="清空搜索"
             @click="clearSearch()"
@@ -444,7 +444,7 @@ const diffFileInfoPanels = computed<FileInfoPanelItem[]>(() => {
           <button
             v-for="option in audioOptions"
             :key="option.lang"
-            class="flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-medium transition-colors focus:outline-none"
+            class="flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-medium transition-colors"
             :class="option.active
               ? 'border-blue-400 bg-blue-50 text-blue-600 dark:bg-blue-900/30 dark:text-blue-400'
               : 'border-gray-200 bg-white text-gray-500 hover:border-gray-300 hover:text-gray-700 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-400 dark:hover:text-gray-200'"
@@ -467,7 +467,7 @@ const diffFileInfoPanels = computed<FileInfoPanelItem[]>(() => {
           {{ sourceA.version }} → {{ sourceB?.version }}
         </span>
         <button
-          class="flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium transition-colors focus:outline-none"
+          class="flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium transition-colors"
           :class="changeTypeFilter === 'added'
             ? 'bg-green-500 text-white dark:bg-green-600'
             : 'bg-green-100 text-green-700 hover:bg-green-200 dark:bg-green-900/30 dark:text-green-400 dark:hover:bg-green-900/50'"
@@ -476,7 +476,7 @@ const diffFileInfoPanels = computed<FileInfoPanelItem[]>(() => {
           <LucidePlus class="h-3 w-3" />新增 {{ diffStats.added }}
         </button>
         <button
-          class="flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium transition-colors focus:outline-none"
+          class="flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium transition-colors"
           :class="changeTypeFilter === 'changed'
             ? 'bg-blue-500 text-white dark:bg-blue-600'
             : 'bg-blue-100 text-blue-700 hover:bg-blue-200 dark:bg-blue-900/30 dark:text-blue-400 dark:hover:bg-blue-900/50'"
@@ -485,7 +485,7 @@ const diffFileInfoPanels = computed<FileInfoPanelItem[]>(() => {
           <LucideRefreshCw class="h-3 w-3" />变更 {{ diffStats.changed }}
         </button>
         <button
-          class="flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium transition-colors focus:outline-none"
+          class="flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium transition-colors"
           :class="changeTypeFilter === 'deleted'
             ? 'bg-red-500 text-white dark:bg-red-600'
             : 'bg-red-100 text-red-700 hover:bg-red-200 dark:bg-red-900/30 dark:text-red-400 dark:hover:bg-red-900/50'"
@@ -495,7 +495,7 @@ const diffFileInfoPanels = computed<FileInfoPanelItem[]>(() => {
         </button>
         <button
           type="button"
-          class="flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium transition-colors focus:outline-none"
+          class="flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium transition-colors"
           :class="hideUnchanged
             ? 'bg-gray-800 text-white dark:bg-gray-200 dark:text-gray-900'
             : 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700'"
@@ -505,7 +505,7 @@ const diffFileInfoPanels = computed<FileInfoPanelItem[]>(() => {
           隐藏未变更
         </button>
         <div class="flex items-center gap-1.5 text-xs text-gray-500 dark:text-gray-400">
-          <span class="text-gray-400 dark:text-gray-500">{{ formatBytes(diffStats.totalSizeA) }}</span>
+          <span class="text-gray-500">{{ formatBytes(diffStats.totalSizeA) }}</span>
           <LucideArrowRight class="h-3 w-3 shrink-0" />
           <span>{{ formatBytes(diffStats.totalSizeB) }}</span>
           <span
@@ -514,7 +514,7 @@ const diffFileInfoPanels = computed<FileInfoPanelItem[]>(() => {
               ? 'text-green-600 dark:text-green-400'
               : diffStats.sizeDiff < 0
                 ? 'text-red-500 dark:text-red-400'
-                : 'text-gray-400 dark:text-gray-500'"
+                : 'text-gray-500'"
           >
             {{ diffStats.sizeDiff > 0 ? '+' : diffStats.sizeDiff < 0 ? '-' : '' }}{{ formatBytes(Math.abs(diffStats.sizeDiff)) }}
           </span>
@@ -539,7 +539,8 @@ const diffFileInfoPanels = computed<FileInfoPanelItem[]>(() => {
 
       <div
         v-if="isLoading"
-        class="flex flex-1 items-center justify-center text-gray-400 dark:text-gray-500"
+        aria-live="polite"
+        class="flex flex-1 items-center justify-center text-gray-500"
       >
         <LucideLoader2 class="mr-2 h-5 w-5 animate-spin" />
         <span>{{ isDiffMode ? '加载对比文件列表...' : '加载文件列表...' }}</span>
@@ -553,7 +554,7 @@ const diffFileInfoPanels = computed<FileInfoPanelItem[]>(() => {
 
       <template v-else-if="browserFiles.length">
         <template v-if="shouldUseFlatList">
-          <div class="shrink-0 border-b border-gray-200 px-3 py-1.5 text-xs text-gray-400 dark:border-gray-700 dark:text-gray-500">
+          <div class="shrink-0 border-b border-gray-200 px-3 py-1.5 text-xs text-gray-500 dark:border-gray-700 dark:text-gray-500">
             {{ searchQuery.trim() ? '找到' : '筛选到' }} {{ flatResults.length.toLocaleString() }} 个文件
           </div>
           <VirtualRows v-if="flatResults.length" :items="flatResults" :item-key="file => file.remoteName" :row-height="40">
@@ -568,13 +569,13 @@ const diffFileInfoPanels = computed<FileInfoPanelItem[]>(() => {
                 @keydown.space.prevent="selectFile(file)"
                 @focus="scrollFocusedIntoView"
               >
-                <LucideFile class="h-4 w-4 shrink-0 text-gray-400" />
+                <LucideFile class="h-4 w-4 shrink-0 text-gray-500" />
                 <span class="min-w-0 truncate text-xs" :title="file.remoteName" :class="getFileColor(file.changeType)" v-html="highlightText(file.remoteName, searchQuery)" />
-                <span class="ml-auto shrink-0 text-xs text-gray-400 dark:text-gray-500">{{ getFileDisplaySize(file) }}</span>
+                <span class="ml-auto shrink-0 text-xs text-gray-500">{{ getFileDisplaySize(file) }}</span>
               </div>
             </template>
           </VirtualRows>
-          <div v-else class="py-8 text-center text-sm text-gray-400 dark:text-gray-500">
+          <div v-else class="py-8 text-center text-sm text-gray-500">
             无匹配文件
           </div>
         </template>
@@ -582,15 +583,15 @@ const diffFileInfoPanels = computed<FileInfoPanelItem[]>(() => {
         <template v-else>
           <div class="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-gray-200 px-3 py-1.5 dark:border-gray-700">
             <button
-              class="shrink-0 text-xs text-blue-500 hover:underline focus:outline-none dark:text-blue-400"
+              class="shrink-0 text-xs text-blue-500 hover:underline dark:text-blue-400"
               @click="navigateTo(0)"
             >
               根目录
             </button>
             <template v-for="(seg, i) in currentPath" :key="i">
-              <LucideChevronRight class="h-3 w-3 shrink-0 text-gray-400" />
+              <LucideChevronRight class="h-3 w-3 shrink-0 text-gray-500" />
               <button
-                class="shrink-0 text-xs text-blue-500 hover:underline focus:outline-none dark:text-blue-400"
+                class="shrink-0 text-xs text-blue-500 hover:underline dark:text-blue-400"
                 :class="i === currentPath.length - 1 ? 'pointer-events-none text-gray-600 dark:text-gray-300' : ''"
                 @click="navigateTo(i + 1)"
               >
@@ -631,8 +632,8 @@ const diffFileInfoPanels = computed<FileInfoPanelItem[]>(() => {
                       ? 'font-medium text-green-600 dark:text-green-400'
                       : row.folder.diffStats.sizeDelta < 0
                         ? 'font-medium text-red-500 dark:text-red-400'
-                        : 'text-gray-400 dark:text-gray-500'
-                    : 'text-gray-400 dark:text-gray-500'"
+                        : 'text-gray-500'
+                    : 'text-gray-500'"
                 >
                   <template v-if="row.folder.normalStats">
                     {{ formatBytes(row.folder.normalStats.totalSize) }}
@@ -655,19 +656,19 @@ const diffFileInfoPanels = computed<FileInfoPanelItem[]>(() => {
                 @keydown.space.prevent="selectFile(row.file)"
                 @focus="scrollFocusedIntoView"
               >
-                <LucideFile class="h-4 w-4 shrink-0 text-gray-400" />
+                <LucideFile class="h-4 w-4 shrink-0 text-gray-500" />
                 <div class="min-w-0 flex-1">
                   <span class="min-w-0 truncate text-sm" :class="getFileColor(row.file.changeType)">
                     {{ getFilename(row.file.remoteName) }}
                   </span>
                 </div>
-                <span class="ml-auto shrink-0 text-xs text-gray-400 dark:text-gray-500">{{ getFileDisplaySize(row.file) }}</span>
+                <span class="ml-auto shrink-0 text-xs text-gray-500">{{ getFileDisplaySize(row.file) }}</span>
               </div>
             </template>
           </VirtualRows>
           <div
             v-else
-            class="py-8 text-center text-sm text-gray-400 dark:text-gray-500"
+            class="py-8 text-center text-sm text-gray-500"
           >
             此目录为空
           </div>
@@ -676,14 +677,14 @@ const diffFileInfoPanels = computed<FileInfoPanelItem[]>(() => {
 
       <div
         v-else
-        class="flex flex-1 flex-col items-center justify-center gap-3 text-gray-400 dark:text-gray-500"
+        class="flex flex-1 flex-col items-center justify-center gap-3 text-gray-500"
       >
         <LucideFiles class="h-8 w-8" />
         <p class="text-sm">
           {{ isDiffMode ? '暂无可对比文件' : '尚未加载文件列表' }}
         </p>
         <button
-          class="flex items-center gap-1.5 rounded-lg bg-blue-500 px-4 py-2 text-sm text-white hover:bg-blue-600 focus:outline-none dark:bg-blue-600 dark:hover:bg-blue-700"
+          class="flex items-center gap-1.5 rounded-lg bg-blue-500 px-4 py-2 text-sm text-white hover:bg-blue-600 dark:bg-blue-600 dark:hover:bg-blue-700"
           @click="emit('load')"
         >
           <LucideDownload class="h-4 w-4" />
@@ -708,7 +709,7 @@ const diffFileInfoPanels = computed<FileInfoPanelItem[]>(() => {
           </span>
         </div>
         <button
-          class="rounded p-0.5 text-gray-400 hover:text-gray-600 focus:outline-none dark:hover:text-gray-200"
+          class="rounded p-0.5 text-gray-500 hover:text-gray-600 dark:hover:text-gray-200"
           aria-label="关闭详情"
           @click="selectedFilePath = null"
         >

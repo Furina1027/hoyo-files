@@ -44,7 +44,7 @@ function getFilename(path: string) {
       <p class="text-sm font-semibold text-gray-800 dark:text-gray-100">
         {{ formatBytes(file.fileSize) }}
       </p>
-      <p class="text-xs text-gray-400 dark:text-gray-500">
+      <p class="text-xs text-gray-500">
         {{ file.fileSize.toLocaleString() }} 字节
       </p>
     </div>
@@ -56,7 +56,7 @@ function getFilename(path: string) {
         </p>
         <button
           type="button"
-          class="shrink-0 rounded px-1 py-0.5 text-[10px] text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-700 dark:hover:text-gray-200"
+          class="shrink-0 rounded px-1 py-0.5 text-[10px] text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-700 dark:hover:text-gray-200"
           :title="failed === 'md5' ? '复制失败' : '复制 MD5'"
           @click="copy(file.md5, 'md5')"
         >
@@ -75,7 +75,7 @@ function getFilename(path: string) {
         </p>
         <button
           type="button"
-          class="shrink-0 rounded px-1 py-0.5 text-[10px] text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-700 dark:hover:text-gray-200"
+          class="shrink-0 rounded px-1 py-0.5 text-[10px] text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-700 dark:hover:text-gray-200"
           :title="failed === 'hash' ? '复制失败' : '复制 xxHash64'"
           @click="copy(file.hash, 'hash')"
         >
@@ -93,7 +93,7 @@ function getFilename(path: string) {
         :href="downloadUrl"
         target="_blank"
         rel="noopener noreferrer"
-        class="flex items-center justify-center gap-1.5 rounded-md bg-green-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-green-600 focus:outline-none dark:bg-green-600 dark:hover:bg-green-700"
+        class="flex items-center justify-center gap-1.5 rounded-md bg-green-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-green-600 dark:bg-green-600 dark:hover:bg-green-700"
         :download="getFilename(file.remoteName)"
       >
         <LucideDownload class="h-3.5 w-3.5" />
@@ -101,7 +101,7 @@ function getFilename(path: string) {
       </a>
       <button
         v-if="hasChunk && version"
-        class="flex items-center justify-center gap-1.5 rounded-md bg-purple-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-purple-600 focus:outline-none dark:bg-purple-600 dark:hover:bg-purple-700"
+        class="flex items-center justify-center gap-1.5 rounded-md bg-purple-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-purple-600 dark:bg-purple-600 dark:hover:bg-purple-700"
         @click="emit('downloadChunkFile', { file, version })"
       >
         <LucideBoxes class="h-3.5 w-3.5" />
