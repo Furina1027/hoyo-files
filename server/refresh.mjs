@@ -21,7 +21,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import protobuf from 'protobufjs'
 import { ZSTDDecoder } from 'zstddec'
 import { runTranscoder } from './transcoder.mjs'
-import { atomicWrite, fileExists, fileMatches, parseJsonFile, saveResponse, temporaryPath } from './filesystem.mjs'
+import { atomicWrite, fileExists, fileMatches, parseJsonFile, renameOverwrite, saveResponse, temporaryPath } from './filesystem.mjs'
 import { existingFileWithin, fetchCdn, isSafeRelPath, isSafeVersion, safeOutputDirectory, safeOutputPath } from './security.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -1108,6 +1108,10 @@ async function applyHdiff(oldPath, patchPath, outPath, hpatchz, signal) {
 
 /** 每批任务独占 bundle 缓存，流式保存完整 bundle 后按偏移读取所需切片。 */
 async function sliceEntryCached(entry, bundleCacheDir, bundleFileMap, signal) {
+  // diff 回退只对带 bundle 数据的 entry 可行; 缺失时明确报错, 而不是把
+  // undefined 拼进 URL 让 fetchCdn 抛出误导性的「不允许的 CDN 地址」
+  if (!entry.url_prefix || !entry.bundle_id)
+    throw new Error('该文件没有 bundle 差异数据，无法走 diff 方式下载')
   const url = joinUrl(entry.url_prefix, entry.bundle_id, entry.url_suffix)
   let cachedPath = bundleFileMap.get(url)
   if (!cachedPath) {
@@ -1246,7 +1250,7 @@ export async function downloadPredownloadFiles(gameId, dataDir, { files = null, 
         }
         if (!await fileMatches(temp, entry.size, entry.md5, signal)) throw new Error('输出文件大小或 MD5 不匹配')
         signal?.throwIfAborted()
-        await fs.promises.rename(temp, outPath)
+        await renameOverwrite(temp, outPath)
         ok.push({ file: entry.file, size: entry.size, mode: 'diff' }); report('success')
       }
       catch (err) {
@@ -1464,7 +1468,7 @@ export async function downloadChunkFile(info, outPath, log, { skipWrite = false,
     }
     if (!await fileMatches(temp, info.size, info.md5, signal)) throw new Error('文件大小或 MD5 不匹配')
     signal?.throwIfAborted()
-    await fs.promises.rename(temp, outPath)
+    await renameOverwrite(temp, outPath)
     return info.size
   }
   finally {

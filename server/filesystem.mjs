@@ -39,12 +39,28 @@ export function temporaryPath(file) {
   return `${file}.${randomUUID()}.tmp`
 }
 
+/** Windows 上 rename 覆盖"刚被另一并发任务 rename 完成"的目标文件会短暂 EPERM
+ *  (对方句柄尚未完全释放/杀软扫描锁定), 稍候重试即可; 其它错误原样抛出。 */
+export async function renameOverwrite(temp, file, retries = 5) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await fs.promises.rename(temp, file)
+      return
+    }
+    catch (err) {
+      if (err.code !== 'EPERM' || attempt >= retries)
+        throw err
+      await new Promise(resolve => setTimeout(resolve, 25 * (attempt + 1)))
+    }
+  }
+}
+
 export async function atomicWrite(file, data) {
   await fs.promises.mkdir(path.dirname(file), { recursive: true })
   const temp = temporaryPath(file)
   try {
     await fs.promises.writeFile(temp, data, { flag: 'wx' })
-    await fs.promises.rename(temp, file)
+    await renameOverwrite(temp, file)
   }
   finally {
     await fs.promises.rm(temp, { force: true })
