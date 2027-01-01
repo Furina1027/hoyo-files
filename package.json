@@ -11,7 +11,7 @@
     "lintf": "eslint src --fix",
     "server": "node server/server.mjs",
     "start": "node server/server.mjs",
-    "test": "node --experimental-strip-types --test scripts/test_review.mjs scripts/test_round2.mjs"
+    "test": "node --experimental-strip-types --test scripts/test_review.mjs scripts/test_round2.mjs scripts/test_frontend.mjs"
   },
   "dependencies": {
     "@lucide/vue": "^1.16.0",
