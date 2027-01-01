@@ -235,11 +235,11 @@ onMounted(() => {
         一键从官方接口更新当前版本数据与预下载差异
       </p>
 
-      <div v-if="statusError" class="mb-3 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-600 dark:bg-red-900/20 dark:text-red-400">
-        状态获取失败: {{ statusError }}
-      </div>
       <div v-if="browseError" role="alert" class="mb-3 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-600 dark:bg-red-900/20 dark:text-red-400">
         {{ browseError }}
+      </div>
+      <div v-if="statusError" class="mb-3 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-600 dark:bg-red-900/20 dark:text-red-400">
+        状态获取失败: {{ statusError }}
       </div>
 
       <div v-else-if="!gameStatuses" class="flex items-center gap-2 text-sm text-gray-400 dark:text-gray-500">

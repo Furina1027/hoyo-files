@@ -3,6 +3,7 @@ import type { PredownloadDirData, PredownloadSummary } from '@/api/predownload'
 import { useQueryClient } from '@tanstack/vue-query'
 import { invalidateGameData } from '@/api/files'
 import { usePredownloadDir, usePredownloadSummary } from '@/api/predownload'
+import VirtualRows from '@/components/VirtualRows.vue'
 import { API_BASE } from '@/constants/core'
 import { downloadChunks } from '@/utils/chunk'
 import { createDownloadSink } from '@/utils/downloadFile'
@@ -111,6 +112,12 @@ const visibleFiles = computed(() => {
     return files
   return files.filter(f => f.type === changeTypeFilter.value)
 })
+
+// 目录在前、文件在后合成一份交给虚拟列表; 大目录可能上千行, 全量渲染会把滚动拖卡
+const browseRows = computed(() => [
+  ...visibleDirs.value.map(dir => ({ key: `d:${dir.name}`, kind: 'dir' as const, dir })),
+  ...visibleFiles.value.map(file => ({ key: `f:${file.file}`, kind: 'file' as const, file })),
+])
 
 // ---- 选中文件 (详情面板, 与文件列表页一致) ----
 
@@ -670,6 +677,19 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
             <LucideLoader2 class="mr-2 h-4 w-4 animate-spin" />
             <span>加载中...</span>
           </div>
+          <div
+            v-else-if="dirQuery.isError.value"
+            class="flex h-full flex-col items-center justify-center gap-2 text-red-500"
+          >
+            <LucideAlertCircle class="h-6 w-6" />
+            <span class="text-sm">目录加载失败</span>
+            <button
+              class="rounded-md border border-red-300 px-3 py-1 text-xs hover:bg-red-50 dark:border-red-700 dark:hover:bg-red-900/20"
+              @click="dirQuery.refetch()"
+            >
+              重试
+            </button>
+          </div>
           <div v-else-if="visibleDirs.length === 0 && visibleFiles.length === 0" class="flex h-full items-center justify-center text-gray-400 dark:text-gray-500">
             <LucideFileSearch class="mr-2 h-5 w-5" />
             <span>没有匹配的文件</span>
@@ -696,73 +716,66 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
               </template>
             </div>
 
-            <div class="min-h-0 flex-1 overflow-y-auto">
-              <!-- 目录行 -->
-              <div
-                v-for="dir in visibleDirs"
-                :key="`d:${dir.name}`"
-                class="flex cursor-pointer items-center gap-2 border-b border-gray-100 px-3 py-2 hover:bg-gray-50 dark:border-gray-800 dark:hover:bg-gray-800/60"
-                :class="selectedDirs.has([...currentPath, dir.name].join('/')) ? 'bg-blue-50 dark:bg-blue-900/20' : ''"
-                @click="currentPath = [...currentPath, dir.name]"
-              >
-                <input
-                  type="checkbox"
-                  class="h-3.5 w-3.5 shrink-0 cursor-pointer accent-blue-600"
-                  :checked="selectedDirs.has([...currentPath, dir.name].join('/'))"
-                  :disabled="dir.added + dir.modified === 0"
-                  @click.stop="toggleDir(dir.name)"
+            <VirtualRows :items="browseRows" :item-key="row => row.key" :row-height="40">
+              <template #default="{ item: row }">
+                <!-- 目录行 -->
+                <div
+                  v-if="row.kind === 'dir'"
+                  class="flex h-full cursor-pointer items-center gap-2 border-b border-gray-100 px-3 hover:bg-gray-50 dark:border-gray-800 dark:hover:bg-gray-800/60"
+                  :class="selectedDirs.has([...currentPath, row.dir.name].join('/')) ? 'bg-blue-50 dark:bg-blue-900/20' : ''"
+                  @click="currentPath = [...currentPath, row.dir.name]"
                 >
-                <LucideFolder class="h-4 w-4 shrink-0 text-yellow-400" />
-                <span class="text-sm font-medium text-gray-700 dark:text-gray-200">
-                  {{ dir.name }}
-                </span>
-                <div class="ml-1 flex items-center gap-1.5 text-xs">
-                  <span v-if="dir.added" class="text-green-600 dark:text-green-400">+{{ dir.added }}</span>
-                  <span v-if="dir.modified" class="text-amber-600 dark:text-amber-400">~{{ dir.modified }}</span>
-                  <span v-if="dir.deleted" class="text-red-500 dark:text-red-400">-{{ dir.deleted }}</span>
+                  <input
+                    type="checkbox"
+                    class="h-3.5 w-3.5 shrink-0 cursor-pointer accent-blue-600"
+                    :checked="selectedDirs.has([...currentPath, row.dir.name].join('/'))"
+                    :disabled="row.dir.added + row.dir.modified === 0"
+                    @click.stop="toggleDir(row.dir.name)"
+                  >
+                  <LucideFolder class="h-4 w-4 shrink-0 text-yellow-400" />
+                  <span class="text-sm font-medium text-gray-700 dark:text-gray-200">
+                    {{ row.dir.name }}
+                  </span>
+                  <div class="ml-1 flex items-center gap-1.5 text-xs">
+                    <span v-if="row.dir.added" class="text-green-600 dark:text-green-400">+{{ row.dir.added }}</span>
+                    <span v-if="row.dir.modified" class="text-amber-600 dark:text-amber-400">~{{ row.dir.modified }}</span>
+                    <span v-if="row.dir.deleted" class="text-red-500 dark:text-red-400">-{{ row.dir.deleted }}</span>
+                  </div>
+                  <span class="ml-auto shrink-0 text-xs text-gray-400 dark:text-gray-500">
+                    {{ formatBytes(row.dir.size) }}
+                  </span>
                 </div>
-                <span class="ml-auto shrink-0 text-xs text-gray-400 dark:text-gray-500">
-                  {{ formatBytes(dir.size) }}
-                </span>
-              </div>
 
-              <!-- 文件行: 点击查看详情; 复选框批量选择 -->
-              <div
-                v-for="file in visibleFiles"
-                :key="`f:${file.file}`"
-                class="flex cursor-pointer items-center gap-2 border-b border-gray-100 px-3 py-2 hover:bg-gray-50 dark:border-gray-800 dark:hover:bg-gray-800/60"
-                :class="(selectedFile?.file === file.file || selectedFiles.has(file.file)) ? 'bg-blue-50 dark:bg-blue-900/20' : ''"
-                @click="selectFile(file)"
-              >
-                <input
-                  type="checkbox"
-                  class="h-3.5 w-3.5 shrink-0 cursor-pointer accent-blue-600"
-                  :checked="selectedFiles.has(file.file)"
-                  :disabled="file.type === 'deleted'"
-                  @click.stop="toggleFile(file.file)"
+                <!-- 文件行: 点击查看详情; 复选框批量选择 -->
+                <div
+                  v-else
+                  class="flex h-full cursor-pointer items-center gap-2 border-b border-gray-100 px-3 hover:bg-gray-50 dark:border-gray-800 dark:hover:bg-gray-800/60"
+                  :class="(selectedFile?.file === row.file.file || selectedFiles.has(row.file.file)) ? 'bg-blue-50 dark:bg-blue-900/20' : ''"
+                  @click="selectFile(row.file)"
                 >
-                <LucideFile class="h-4 w-4 shrink-0 text-gray-400" />
-                <span
-                  class="rounded-full px-1.5 py-0.5 text-[10px] font-medium"
-                  :class="TYPE_META[file.type].badge"
-                >
-                  {{ TYPE_META[file.type].label }}
-                </span>
-                <span class="min-w-0 flex-1 truncate text-sm text-gray-700 dark:text-gray-200">
-                  {{ searchQuery.trim() ? file.file : getFilename(file.file) }}
-                </span>
-                <span class="ml-auto shrink-0 text-xs text-gray-400 dark:text-gray-500">
-                  {{ formatBytes(file.size) }}
-                </span>
-              </div>
-
-              <div
-                v-if="visibleDirs.length === 0 && visibleFiles.length === 0"
-                class="py-8 text-center text-sm text-gray-400 dark:text-gray-500"
-              >
-                此目录为空
-              </div>
-            </div>
+                  <input
+                    type="checkbox"
+                    class="h-3.5 w-3.5 shrink-0 cursor-pointer accent-blue-600"
+                    :checked="selectedFiles.has(row.file.file)"
+                    :disabled="row.file.type === 'deleted'"
+                    @click.stop="toggleFile(row.file.file)"
+                  >
+                  <LucideFile class="h-4 w-4 shrink-0 text-gray-400" />
+                  <span
+                    class="rounded-full px-1.5 py-0.5 text-[10px] font-medium"
+                    :class="TYPE_META[row.file.type].badge"
+                  >
+                    {{ TYPE_META[row.file.type].label }}
+                  </span>
+                  <span class="min-w-0 flex-1 truncate text-sm text-gray-700 dark:text-gray-200">
+                    {{ searchQuery.trim() ? row.file.file : getFilename(row.file.file) }}
+                  </span>
+                  <span class="ml-auto shrink-0 text-xs text-gray-400 dark:text-gray-500">
+                    {{ formatBytes(row.file.size) }}
+                  </span>
+                </div>
+              </template>
+            </VirtualRows>
           </template>
         </div>
 

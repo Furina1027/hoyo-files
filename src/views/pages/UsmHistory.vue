@@ -4,6 +4,7 @@ import type { UsmKeyEntry } from '@/utils/usm_demux'
 import type { UsmKeyMap, UsmVersionKeyMap } from '@/utils/usmKey'
 import { fetchChunkInfo, useGameVersions } from '@/api/files'
 import { useUsmHistory } from '@/api/usm'
+import VirtualRows from '@/components/VirtualRows.vue'
 import { API_BASE, GameList } from '@/constants/core'
 import { useDownload } from '@/store/download'
 import { useSettings } from '@/store/settings'
@@ -129,7 +130,13 @@ const allFilesTotalSize = computed(() => {
 })
 
 const selectedVersion = ref<string | null>(null)
-const selectedFile = ref<ProcessedFile | null>(null)
+const selectedFilePath = ref<string | null>(null)
+// 选中项按路径派生, 不缓存对象: 更新历史后 allFiles 会产出全新对象, 缓存对象会让
+// 详情面板继续显示刷新前的版本历史。
+const selectedFile = computed<ProcessedFile | null>(() => {
+  const path = selectedFilePath.value
+  return path ? allFiles.value.find(file => file.path === path) ?? null : null
+})
 
 const changeTypeFilter = ref<ChangeType | null>(null)
 
@@ -161,7 +168,7 @@ async function handleRefreshUsmHistory() {
 
 watch(gameId, () => {
   selectedVersion.value = null
-  selectedFile.value = null
+  selectedFilePath.value = null
   changeTypeFilter.value = null
 })
 
@@ -260,6 +267,20 @@ const latestVersionStats = computed(() => {
 })
 
 const searchQuery = ref('')
+// 搜索防抖: 两千多条记录的全量过滤+排序每敲一个键跑一遍, 输入会被拖卡
+const debouncedQuery = ref('')
+let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null
+watch(searchQuery, (val) => {
+  if (searchDebounceTimer)
+    clearTimeout(searchDebounceTimer)
+  searchDebounceTimer = setTimeout(() => {
+    debouncedQuery.value = val
+  }, 150)
+})
+onScopeDispose(() => {
+  if (searchDebounceTimer)
+    clearTimeout(searchDebounceTimer)
+})
 const sortMode = ref<'name-asc' | 'name-desc' | 'version-asc' | 'version-desc'>('name-asc')
 
 const sortOptions = [
@@ -270,7 +291,7 @@ const sortOptions = [
 ]
 
 const displayFiles = computed<DisplayFile[]>(() => {
-  const q = searchQuery.value.trim().toLowerCase()
+  const q = debouncedQuery.value.trim().toLowerCase()
   let files = filteredFiles.value
   if (q) {
     files = files.filter(f =>
@@ -379,7 +400,7 @@ const selectedFileVersions = computed(() => {
 })
 
 function selectFile(file: ProcessedFile) {
-  selectedFile.value = selectedFile.value?.path === file.path ? null : file
+  selectedFilePath.value = selectedFilePath.value === file.path ? null : file.path
 }
 
 const download = useDownload()
@@ -754,80 +775,86 @@ function onExportMkv(
             </div>
           </div>
 
-          <div class="flex-1 overflow-y-auto">
-            <div
-              v-if="displayFiles.length === 0"
-              class="flex h-full items-center justify-center text-gray-400 dark:text-gray-500"
-            >
-              <span class="text-sm">无匹配文件</span>
-            </div>
-            <button
-              v-for="file in displayFiles"
-              :key="file.path"
-              class="flex w-full items-start gap-3 border-b border-gray-100 px-3 py-2.5 text-left transition-colors last:border-0 hover:bg-gray-100 dark:border-gray-800 dark:hover:bg-gray-800/50"
-              :class="selectedFile?.path === file.path ? 'bg-blue-100! dark:bg-blue-900/20!' : ''"
-              @click="selectFile(file)"
-            >
-              <LucideFileVideo class="mt-0.5 h-4 w-4 shrink-0 text-blue-400" />
-              <div class="min-w-0 flex-1">
-                <div class="flex items-center gap-1.5 truncate">
-                  <template v-if="file.changeType">
-                    <span v-if="file.changeType === 'added'" class="shrink-0 rounded px-1 py-0.5 text-[10px] font-medium leading-none bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400">新增</span>
-                    <span v-else-if="file.changeType === 'changed'" class="shrink-0 rounded px-1 py-0.5 text-[10px] font-medium leading-none bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400">变更</span>
-                    <span v-else class="shrink-0 rounded px-1 py-0.5 text-[10px] font-medium leading-none bg-red-100 text-red-600 dark:bg-red-900/30 dark:text-red-400">删除</span>
-                  </template>
-
-                  <span
-                    class="truncate text-sm font-medium"
-                    :class="file.changeType === 'added'
-                      ? 'text-green-700 dark:text-green-400'
-                      : file.changeType === 'changed'
-                        ? 'text-blue-700 dark:text-blue-400'
-                        : file.changeType === 'deleted' || file.state === 'DELETED'
-                          ? 'text-red-600 dark:text-red-400'
-                          : 'text-gray-800 dark:text-gray-100'"
-                    v-html="highlightText(file.filename, searchQuery)"
-                  />
-                  <span
-                    v-if="!file.changeType && file.state === 'DELETED'"
-                    class="shrink-0 rounded px-1 py-0.5 text-[10px] font-medium leading-none bg-red-100 text-red-600 dark:bg-red-900/30 dark:text-red-400"
-                  >已删除</span>
-                  <span
-                    v-if="isFilePlayable(file)"
-                    class="shrink-0 rounded px-1 py-0.5 text-[10px] font-medium leading-none bg-green-100 text-green-600 dark:bg-green-900/30 dark:text-green-400"
-                  >{{ isLocalOnly(file) ? '可播放·本地' : '可播放' }}</span>
-                </div>
-                <div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-gray-500 dark:text-gray-400">
-                  <span v-if="file.changeType" class="flex items-center">
-                    <template v-if="file.changeType === 'changed'">
-                      <span
-                        v-if="file.versionSize != null && file.previousSize != null"
-                        class="font-medium"
-                        :class="file.versionSize - file.previousSize > 0
-                          ? 'text-green-600 dark:text-green-400'
-                          : file.versionSize - file.previousSize < 0
-                            ? 'text-red-500 dark:text-red-400'
-                            : 'text-gray-400 dark:text-gray-500'"
-                      >
-                        {{ file.versionSize - file.previousSize > 0 ? '+' : file.versionSize - file.previousSize < 0 ? '-' : '=' }}{{ formatBytes(Math.abs(file.versionSize - file.previousSize)) }}
-                      </span>
-                    </template>
-                    <template v-else-if="file.changeType === 'added'">
-                      <span v-if="file.versionSize != null" class="font-medium text-green-600 dark:text-green-400">+{{ formatBytes(file.versionSize) }}</span>
-                    </template>
-                    <template v-else-if="file.changeType === 'deleted'">
-                      <span v-if="file.previousSize != null" class="font-medium text-red-500 dark:text-red-400">-{{ formatBytes(file.previousSize) }}</span>
-                    </template>
-                  </span>
-                  <span v-if="!file.changeType" class="w-17">{{ formatBytes(file.latestSize) }}</span>
-                  <span class="ml-auto">加入 <span class="text-green-600 dark:text-green-400">{{ file.addedVersion }}</span></span>
-                  <span v-if="file.deletedVersion">删除 <span class="text-red-500 dark:text-red-400">{{ file.deletedVersion }}</span></span>
-                  <span v-if="file.currentVersion">最新 <span class="text-blue-500 dark:text-blue-400">{{ file.currentVersion }}</span></span>
-                  <span>版本数 {{ file.versionCount }}</span>
-                </div>
-              </div>
-            </button>
+          <!-- 虚拟列表: 绝区零 2726 行全量渲染会把滚动和搜索拖卡; 行高固定 64px (h-16) -->
+          <div
+            v-if="displayFiles.length === 0"
+            class="flex flex-1 items-center justify-center text-gray-400 dark:text-gray-500"
+          >
+            <span class="text-sm">无匹配文件</span>
           </div>
+          <VirtualRows
+            v-else
+            :items="displayFiles"
+            :item-key="file => file.path"
+            :row-height="64"
+          >
+            <template #default="{ item: file }">
+              <button
+                class="flex h-full w-full items-center gap-3 border-b border-gray-100 px-3 text-left transition-colors hover:bg-gray-100 dark:border-gray-800 dark:hover:bg-gray-800/50"
+                :class="selectedFile?.path === file.path ? 'bg-blue-100! dark:bg-blue-900/20!' : ''"
+                @click="selectFile(file)"
+              >
+                <LucideFileVideo class="h-4 w-4 shrink-0 text-blue-400" />
+                <div class="min-w-0 flex-1">
+                  <div class="flex items-center gap-1.5 truncate">
+                    <template v-if="file.changeType">
+                      <span v-if="file.changeType === 'added'" class="shrink-0 rounded px-1 py-0.5 text-[10px] font-medium leading-none bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400">新增</span>
+                      <span v-else-if="file.changeType === 'changed'" class="shrink-0 rounded px-1 py-0.5 text-[10px] font-medium leading-none bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400">变更</span>
+                      <span v-else class="shrink-0 rounded px-1 py-0.5 text-[10px] font-medium leading-none bg-red-100 text-red-600 dark:bg-red-900/30 dark:text-red-400">删除</span>
+                    </template>
+
+                    <span
+                      class="truncate text-sm font-medium"
+                      :class="file.changeType === 'added'
+                        ? 'text-green-700 dark:text-green-400'
+                        : file.changeType === 'changed'
+                          ? 'text-blue-700 dark:text-blue-400'
+                          : file.changeType === 'deleted' || file.state === 'DELETED'
+                            ? 'text-red-600 dark:text-red-400'
+                            : 'text-gray-800 dark:text-gray-100'"
+                      v-html="highlightText(file.filename, debouncedQuery)"
+                    />
+                    <span
+                      v-if="!file.changeType && file.state === 'DELETED'"
+                      class="shrink-0 rounded px-1 py-0.5 text-[10px] font-medium leading-none bg-red-100 text-red-600 dark:bg-red-900/30 dark:text-red-400"
+                    >已删除</span>
+                    <span
+                      v-if="isFilePlayable(file)"
+                      class="shrink-0 rounded px-1 py-0.5 text-[10px] font-medium leading-none bg-green-100 text-green-600 dark:bg-green-900/30 dark:text-green-400"
+                    >{{ isLocalOnly(file) ? '可播放·本地' : '可播放' }}</span>
+                  </div>
+                  <div class="mt-0.5 flex items-center gap-x-3 overflow-hidden whitespace-nowrap text-xs text-gray-500 dark:text-gray-400">
+                    <span v-if="file.changeType" class="flex shrink-0 items-center">
+                      <template v-if="file.changeType === 'changed'">
+                        <span
+                          v-if="file.versionSize != null && file.previousSize != null"
+                          class="font-medium"
+                          :class="file.versionSize - file.previousSize > 0
+                            ? 'text-green-600 dark:text-green-400'
+                            : file.versionSize - file.previousSize < 0
+                              ? 'text-red-500 dark:text-red-400'
+                              : 'text-gray-400 dark:text-gray-500'"
+                        >
+                          {{ file.versionSize - file.previousSize > 0 ? '+' : file.versionSize - file.previousSize < 0 ? '-' : '=' }}{{ formatBytes(Math.abs(file.versionSize - file.previousSize)) }}
+                        </span>
+                      </template>
+                      <template v-else-if="file.changeType === 'added'">
+                        <span v-if="file.versionSize != null" class="font-medium text-green-600 dark:text-green-400">+{{ formatBytes(file.versionSize) }}</span>
+                      </template>
+                      <template v-else-if="file.changeType === 'deleted'">
+                        <span v-if="file.previousSize != null" class="font-medium text-red-500 dark:text-red-400">-{{ formatBytes(file.previousSize) }}</span>
+                      </template>
+                    </span>
+                    <span v-if="!file.changeType" class="w-17 shrink-0">{{ formatBytes(file.latestSize) }}</span>
+                    <span class="ml-auto shrink-0">加入 <span class="text-green-600 dark:text-green-400">{{ file.addedVersion }}</span></span>
+                    <span v-if="file.deletedVersion" class="shrink-0">删除 <span class="text-red-500 dark:text-red-400">{{ file.deletedVersion }}</span></span>
+                    <span v-if="file.currentVersion" class="shrink-0">最新 <span class="text-blue-500 dark:text-blue-400">{{ file.currentVersion }}</span></span>
+                    <span class="shrink-0">版本数 {{ file.versionCount }}</span>
+                  </div>
+                </div>
+              </button>
+            </template>
+          </VirtualRows>
         </div>
 
         <div
@@ -866,7 +893,7 @@ function onExportMkv(
                 </div>
                 <button
                   class="ml-auto shrink-0 rounded p-0.5 text-gray-400 hover:text-gray-600 focus:outline-none dark:hover:text-gray-200 md:hidden"
-                  @click="selectedFile = null"
+                  @click="selectedFilePath = null"
                 >
                   <LucideX class="h-4 w-4" />
                 </button>

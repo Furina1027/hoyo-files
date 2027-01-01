@@ -105,6 +105,8 @@ watch([gameId, latestVersion], ([game, version], previous) => {
     initDiffVersions()
 }, { immediate: true })
 
+const isSameVersion = computed(() => !!diffVersionA.value && diffVersionA.value === diffVersionB.value)
+
 const supportedAudioLangs = computed(() => {
   const game = GameList.find(g => g.id === gameId.value)
   return game?.audioLangs ?? []
@@ -315,13 +317,29 @@ async function onDownloadChunkFile(payload: { file: GameFileRecord, version: str
   }
 }
 
-function buildDiffSource(version: string | null): FileBrowserSource | null {
+// 文件合并结果单独缓存: buildDiffSource 依赖 loadingDiffVersions, loading 每翻转
+// 一次都会重建 source 对象; 合并若在 buildDiffSource 里就地做, files 数组引用
+// 跟着变, FileBrowser 里上万条文件的全量排序和两个 Map 就被拖着重算一遍。
+// (同 Files.vue 的 mergedFiles)
+const mergedFilesA = computed(() => mergeFiles(
+  diffVersionMainFileLists.value[diffVersionA.value ?? ''] ?? [],
+  diffAudioFileLists.value[diffVersionA.value ?? ''] ?? {},
+  diffVersionA.value ?? '',
+))
+
+const mergedFilesB = computed(() => mergeFiles(
+  diffVersionMainFileLists.value[diffVersionB.value ?? ''] ?? [],
+  diffAudioFileLists.value[diffVersionB.value ?? ''] ?? {},
+  diffVersionB.value ?? '',
+))
+
+function buildDiffSource(version: string | null, files: GameFileRecord[]): FileBrowserSource | null {
   if (!version)
     return null
   const versionInfo = versionsQuery.data.value?.[version] ?? null
   return {
     version,
-    files: mergeFiles(diffVersionMainFileLists.value[version] ?? [], diffAudioFileLists.value[version] ?? {}, version),
+    files,
     isLoading: loadingDiffVersions.value.has(version),
     error: diffVersionErrors.value[version] ?? null,
     decompressedPath: versionInfo?.decompressed_path ?? null,
@@ -330,8 +348,8 @@ function buildDiffSource(version: string | null): FileBrowserSource | null {
   }
 }
 
-const diffSourceA = computed(() => buildDiffSource(diffVersionA.value))
-const diffSourceB = computed(() => buildDiffSource(diffVersionB.value))
+const diffSourceA = computed(() => buildDiffSource(diffVersionA.value, mergedFilesA.value))
+const diffSourceB = computed(() => buildDiffSource(diffVersionB.value, mergedFilesB.value))
 
 function swapDiffVersions() {
   const temp = diffVersionA.value
@@ -419,8 +437,16 @@ function onBrowserLoad() {
         {{ chunkDownloadError }}
       </p>
 
+      <div
+        v-if="isSameVersion"
+        class="flex min-h-0 flex-1 items-center justify-center text-gray-400 dark:text-gray-500"
+      >
+        <LucideFiles class="mr-2 h-5 w-5" />
+        <span>请选择两个不同的版本进行对比</span>
+      </div>
+
       <FileBrowser
-        v-if="diffSourceA && diffSourceB"
+        v-else-if="diffSourceA && diffSourceB"
         :key="gameId"
         :source-a="diffSourceA"
         :source-b="diffSourceB"

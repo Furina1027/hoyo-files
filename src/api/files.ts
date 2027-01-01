@@ -1,6 +1,7 @@
 import type { ChunkManifest, GameFileRecord, VersionData } from '@/types'
 import { useQuery } from '@tanstack/vue-query'
 import { API_BASE } from '@/constants/core'
+import { lookupFileList, storeFileList } from './gameData'
 
 export { invalidateGameData, useGameDataRevision } from './gameData'
 
@@ -43,12 +44,18 @@ export async function fetchChunkInfo(gameId: string, version: string, signal?: A
 }
 
 export async function fetchFileList(gameId: string, version: string, filename: string, signal?: AbortSignal): Promise<GameFileRecord[]> {
+  const key = `${gameId}:${version}:${filename}`
+  const cached = lookupFileList(key)
+  if (cached)
+    return cached
   const res = await fetch(`${API_BASE}/${gameId}/${version}/${filename}`, { signal })
   if (!res.ok)
     throw new Error(`Failed to fetch file list: ${res.status}`)
   const text = await res.text()
-  return text
+  const list = text
     .split('\n')
     .filter(line => line.trim())
     .map(line => JSON.parse(line) as GameFileRecord)
+  storeFileList(key, list)
+  return list
 }
