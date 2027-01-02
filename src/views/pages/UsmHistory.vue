@@ -6,6 +6,7 @@ import { fetchChunkInfo, useGameVersions } from '@/api/files'
 import { useUsmHistory } from '@/api/usm'
 import VirtualRows from '@/components/VirtualRows.vue'
 import { useCopy } from '@/composables/useCopy'
+import { useDebouncedRef } from '@/composables/useDebouncedRef'
 import { useEscape } from '@/composables/useEscape'
 import { useToast } from '@/composables/useToast'
 import { API_BASE, GameList } from '@/constants/core'
@@ -281,19 +282,7 @@ function clearSearch() {
   nextTick(() => searchInputRef.value?.focus())
 }
 // 搜索防抖: 两千多条记录的全量过滤+排序每敲一个键跑一遍, 输入会被拖卡
-const debouncedQuery = ref('')
-let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null
-watch(searchQuery, (val) => {
-  if (searchDebounceTimer)
-    clearTimeout(searchDebounceTimer)
-  searchDebounceTimer = setTimeout(() => {
-    debouncedQuery.value = val
-  }, 150)
-})
-onScopeDispose(() => {
-  if (searchDebounceTimer)
-    clearTimeout(searchDebounceTimer)
-})
+const debouncedQuery = useDebouncedRef(searchQuery, 150)
 const sortMode = ref<'name-asc' | 'name-desc' | 'version-asc' | 'version-desc'>('name-asc')
 
 // 状态筛选 chip: 可播放 / 仅本地(CDN 已下架) / 已删除

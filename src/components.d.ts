@@ -69,6 +69,7 @@ declare module 'vue' {
     LucideX: typeof import('@lucide/vue')['X']
     LucideXCircle: typeof import('@lucide/vue')['XCircle']
     NavBar: typeof import('./components/layout/NavBar.vue')['default']
+    PageLoading: typeof import('./components/PageLoading.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
     SettingsButton: typeof import('./components/layout/SettingsButton.vue')['default']

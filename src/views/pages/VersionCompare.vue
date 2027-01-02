@@ -4,6 +4,7 @@ import { fetchChunkInfo, fetchFileList, useGameDataRevision, useGameVersions } f
 import { useToast } from '@/composables/useToast'
 import { AUDIO_LANG_FILES, AUDIO_LANG_LABELS, GameList } from '@/constants/core'
 import { useDownload } from '@/store/download'
+import { mergeDiffFiles } from '@/utils/fileMerge'
 import { loadScopedManifests } from '@/utils/scopedManifests'
 import { sortVersions } from '@/utils/semver'
 
@@ -129,25 +130,6 @@ function hasDiffMainFileList(version: string) {
 
 function hasDiffAudioFileList(version: string, lang: string) {
   return diffAudioFileLists.value[version]?.[lang] !== undefined
-}
-
-function mergeFiles(
-  mainFiles: GameFileRecord[],
-  audioLists: Record<string, GameFileRecord[]>,
-  version: string,
-) {
-  const merged = [...mainFiles]
-  const otherVersion = version === diffVersionA.value ? diffVersionB.value : diffVersionA.value
-  for (const lang of activeAudioLangs.value) {
-    // 两个版本都加载了该语言才合并: 只有一侧有数据时, 语音包文件会被误判成
-    // 新增/删除 (对比的其实是同一批文件在两个版本里的差异)。
-    if (!hasDiffAudioFileList(version, lang) || !otherVersion || !hasDiffAudioFileList(otherVersion, lang))
-      continue
-    const list = audioLists[lang]
-    if (list)
-      merged.push(...list)
-  }
-  return merged
 }
 
 async function loadDiffVersionFileList(version: string, force: boolean = false) {
@@ -325,16 +307,26 @@ async function onDownloadChunkFile(payload: { file: GameFileRecord, version: str
 // 一次都会重建 source 对象; 合并若在 buildDiffSource 里就地做, files 数组引用
 // 跟着变, FileBrowser 里上万条文件的全量排序和两个 Map 就被拖着重算一遍。
 // (同 Files.vue 的 mergedFiles)
-const mergedFilesA = computed(() => mergeFiles(
+const mergedFilesA = computed(() => mergeDiffFiles(
   diffVersionMainFileLists.value[diffVersionA.value ?? ''] ?? [],
   diffAudioFileLists.value[diffVersionA.value ?? ''] ?? {},
-  diffVersionA.value ?? '',
+  {
+    version: diffVersionA.value ?? '',
+    otherVersion: diffVersionB.value,
+    activeLangs: activeAudioLangs.value,
+    hasAudioList: hasDiffAudioFileList,
+  },
 ))
 
-const mergedFilesB = computed(() => mergeFiles(
+const mergedFilesB = computed(() => mergeDiffFiles(
   diffVersionMainFileLists.value[diffVersionB.value ?? ''] ?? [],
   diffAudioFileLists.value[diffVersionB.value ?? ''] ?? {},
-  diffVersionB.value ?? '',
+  {
+    version: diffVersionB.value ?? '',
+    otherVersion: diffVersionA.value,
+    activeLangs: activeAudioLangs.value,
+    hasAudioList: hasDiffAudioFileList,
+  },
 ))
 
 function buildDiffSource(version: string | null, files: GameFileRecord[]): FileBrowserSource | null {

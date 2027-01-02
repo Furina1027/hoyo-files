@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import type { Component } from 'vue'
-import { BarChart2, CloudDownload, Diff, FilePlay, Folder } from '@lucide/vue'
+import { CloudDownload, Diff, FilePlay, Folder } from '@lucide/vue'
 import { useGameVersions } from '@/api/files'
 import { GameList, PageList } from '@/constants/core'
 import { sortVersions } from '@/utils/semver'
+import { findFirstChunkOnlyVersion } from '@/utils/versionFeatures'
 
 const route = useRoute()
 const router = useRouter()
@@ -32,37 +33,11 @@ const firstChunkVersion = computed(() => {
   return null
 })
 
-const latestHasNoPackage = computed(() => {
-  if (!latestVersion.value || !versionsQuery.data.value)
-    return false
-  const vd = versionsQuery.data.value[latestVersion.value]
-  if (!vd)
-    return false
-  const hasFull = !!vd.game?.full
-  const hasSegments = !!(vd.game?.segments && vd.game.segments.length > 0)
-  if (hasFull || hasSegments)
-    return false
-  // 从未分发过压缩包的游戏 (如星布谷地) 没有“从 X 起停止使用压缩包”一说,
-  // 只有当历史上确实存在过压缩包版本时才提示。
-  return Object.values(versionsQuery.data.value).some(v =>
-    !!v?.game?.full || !!(v?.game?.segments && v.game.segments.length > 0),
-  )
-})
-
 const supportUsmDecode = computed(() => currentGame.value?.features?.includes('usm-decode') ?? false)
 
-const firstNoPackageVersion = computed(() => {
-  if (!latestHasNoPackage.value || !versionsQuery.data.value)
-    return null
-  for (const ver of sortedVersionsAsc.value) {
-    const vd = versionsQuery.data.value[ver]
-    const hasFull = !!vd?.game?.full
-    const hasSegments = !!(vd?.game?.segments && vd.game.segments.length > 0)
-    if (!hasFull && !hasSegments)
-      return ver
-  }
-  return null
-})
+const firstNoPackageVersion = computed(() =>
+  findFirstChunkOnlyVersion(versionsQuery.data.value, sortedVersionsAsc.value),
+)
 
 const otherPages = computed(() => {
   const game = currentGame.value
@@ -76,7 +51,6 @@ const PAGE_META: Record<string, { desc: string, icon: Component }> = {
   'version-compare': { desc: '对比不同版本之间的文件差异', icon: Diff },
   'predownload': { desc: '预下载版本与当前版本的文件差异', icon: CloudDownload },
   'usm-history': { desc: '查看 USM 格式视频文件的变更历史记录', icon: FilePlay },
-  'stats': { desc: '待开发', icon: BarChart2 },
 }
 
 function navigateTo(pageId: string) {

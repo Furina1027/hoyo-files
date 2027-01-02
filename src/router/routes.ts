@@ -20,6 +20,10 @@ const routes: RouteRecordRaw[] = [
     name: 'Game',
     component: () => import('@/views/Game.vue'),
   },
+  {
+    path: '/:pathMatch(.*)*',
+    redirect: '/',
+  },
 ]
 
 export default routes

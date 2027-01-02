@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import type { FileBrowserAudioOption, FileBrowserSource, GameFileRecord } from '@/types'
+import type { DiffFolderStats } from '@/utils/directoryIndex'
 import VirtualRows from '@/components/VirtualRows.vue'
+import { useDebouncedRef } from '@/composables/useDebouncedRef'
 import { useEscape } from '@/composables/useEscape'
+import { buildDirectoryIndex } from '@/utils/directoryIndex'
 import { formatBytes, highlightText } from '@/utils/file'
 
 type ChangeType = 'added' | 'changed' | 'deleted' | 'unchanged'
@@ -11,13 +14,6 @@ interface BrowserFileItem {
   sourceA: GameFileRecord | null
   sourceB: GameFileRecord | null
   changeType: ChangeType
-}
-
-interface DiffFolderStats {
-  added: number
-  changed: number
-  deleted: number
-  sizeDelta: number
 }
 
 interface FileInfoPanelItem {
@@ -72,19 +68,7 @@ const filesB = computed(() => props.sourceB?.files ?? [])
 
 const searchQuery = ref('')
 // 搜索防抖: 上万条文件的全量过滤每敲一个键跑一遍很浪费
-const debouncedQuery = ref('')
-let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null
-watch(searchQuery, (val) => {
-  if (searchDebounceTimer)
-    clearTimeout(searchDebounceTimer)
-  searchDebounceTimer = setTimeout(() => {
-    debouncedQuery.value = val
-  }, 150)
-})
-onScopeDispose(() => {
-  if (searchDebounceTimer)
-    clearTimeout(searchDebounceTimer)
-})
+const debouncedQuery = useDebouncedRef(searchQuery, 150)
 
 function clearSearch() {
   searchQuery.value = ''
@@ -286,47 +270,7 @@ function getFolderColor(stats: DiffFolderStats) {
   return 'text-blue-600 dark:text-blue-400'
 }
 
-interface DirectoryNode {
-  folders: Set<string>
-  files: BrowserFileItem[]
-  totalSize: number
-  diffStats: DiffFolderStats
-}
-
-// 每条文件只更新它的祖先目录，不再对每个文件夹反复扫描完整列表。
-const directoryIndex = computed(() => {
-  const nodes = new Map<string, DirectoryNode>()
-  function nodeFor(path: string) {
-    let node = nodes.get(path)
-    if (!node) {
-      node = { folders: new Set(), files: [], totalSize: 0, diffStats: { added: 0, changed: 0, deleted: 0, sizeDelta: 0 } }
-      nodes.set(path, node)
-    }
-    return node
-  }
-  for (const file of browserFiles.value) {
-    const segments = file.remoteName.split('/')
-    let directory = ''
-    for (const segment of segments.slice(0, -1)) {
-      const parent = nodeFor(directory)
-      parent.folders.add(segment)
-      directory = directory ? `${directory}/${segment}` : segment
-      const node = nodeFor(directory)
-      node.totalSize += file.sourceA?.fileSize ?? 0
-      const stats = node.diffStats
-      if (file.changeType === 'added')
-        stats.added++
-      else if (file.changeType === 'changed')
-        stats.changed++
-      else if (file.changeType === 'deleted')
-        stats.deleted++
-      if (file.changeType !== 'unchanged')
-        stats.sizeDelta += (file.sourceB?.fileSize ?? 0) - (file.sourceA?.fileSize ?? 0)
-    }
-    nodeFor(directory).files.push(file)
-  }
-  return nodes
-})
+const directoryIndex = computed(() => buildDirectoryIndex(browserFiles.value))
 
 const currentDirItems = computed(() => {
   const directory = currentPath.value.join('/')

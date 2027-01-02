@@ -12,6 +12,7 @@ import { AUDIO_LANG_FILES, AUDIO_LANG_LABELS, GameList } from '@/constants/core'
 import { useDownload } from '@/store/download'
 import { formatBytes } from '@/utils/file'
 import { compareSemver, sortVersions } from '@/utils/semver'
+import { findFirstChunkOnlyVersion } from '@/utils/versionFeatures'
 
 const route = useRoute()
 const gameId = computed(() => route.params.gameId as string)
@@ -370,19 +371,18 @@ const chunkTotalStats = computed(() => {
   )
 })
 
-const CHUNK_ONLY_THRESHOLDS: Record<string, string> = {
-  hk4e: '5.6.0',
-  hkrpg: '4.5.0',
-  bh3: '8.5.0',
-}
-
 const gameName = computed(() => {
   const game = GameList.find(g => g.id === gameId.value)
   return game?.name ?? '该游戏'
 })
 
+// 与首页共用同一套动态推导, 不再维护会过期的硬编码游戏阈值表
+const chunkOnlySince = computed(() =>
+  findFirstChunkOnlyVersion(versionsQuery.data.value, [...sortedVersionListDesc.value].reverse()),
+)
+
 const chunkOnlyBanner = computed(() => {
-  const threshold = CHUNK_ONLY_THRESHOLDS[gameId.value]
+  const threshold = chunkOnlySince.value
   if (!threshold || !selectedVersion.value)
     return null
   if (compareSemver(selectedVersion.value, threshold) >= 0)

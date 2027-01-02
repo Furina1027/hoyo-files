@@ -48,7 +48,6 @@ export const PageList: AppPage[] = [
   { id: 'version-compare', name: '版本对比', component: () => import('@/views/pages/VersionCompare.vue') },
   { id: 'predownload', name: '预下载', component: () => import('@/views/pages/Predownload.vue') },
   { id: 'usm-history', name: 'USM文件历史', component: () => import('@/views/pages/UsmHistory.vue') },
-  { id: 'stats', name: '数据统计', component: () => import('@/views/pages/Stats.vue') },
 ]
 
 export const ThemeOptions = [
