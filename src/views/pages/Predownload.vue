@@ -59,6 +59,9 @@ watch([gameId, activeTag, searchQuery, changeTypeFilter], () => {
 
 const dirQuery = usePredownloadDir(gameId, activeTag, currentPath, searchQuery, changeTypeFilter, searchOffset)
 const dirData = computed(() => dirQuery.data.value)
+// keepPreviousData 期间 dirData 仍是上一份目录的数据: 面包屑、进目录与勾选 key 必须按数据自带的
+// 目录拼接, 否则把旧目录里的兄弟目录名拼进新 currentPath 会造出不存在的嵌套路径
+const viewDir = computed(() => (dirData.value?.dir ?? '').split('/').filter(Boolean))
 
 async function handleRefresh() {
   const game = gameId.value
@@ -192,7 +195,7 @@ const allVisibleSelected = computed(() => {
   if (files.length === 0 && dirs.length === 0)
     return false
   return files.every(f => selectedFiles.value.has(f.file))
-    && dirs.every(d => selectedDirs.value.has([...currentPath.value, d.name].join('/')))
+    && dirs.every(d => selectedDirs.value.has([...viewDir.value, d.name].join('/')))
 })
 
 function toggleFile(file: string) {
@@ -215,7 +218,7 @@ function toggleDir(name: string) {
   const dir = selectableVisibleDirs.value.find(entry => entry.name === name)
   if (!dir)
     return
-  const key = [...currentPath.value, name].join('/')
+  const key = [...viewDir.value, name].join('/')
   const next = new Set(selectedDirs.value)
   if (next.has(key)) {
     next.delete(key)
@@ -238,7 +241,7 @@ function toggleAllVisible() {
       selectedFileSizes.delete(f.file)
     }
     for (const d of selectableVisibleDirs.value) {
-      const key = [...currentPath.value, d.name].join('/')
+      const key = [...viewDir.value, d.name].join('/')
       dnext.delete(key)
       selectedDirSizes.delete(key)
     }
@@ -249,7 +252,7 @@ function toggleAllVisible() {
       selectedFileSizes.set(f.file, f.size)
     }
     for (const d of selectableVisibleDirs.value) {
-      const key = [...currentPath.value, d.name].join('/')
+      const key = [...viewDir.value, d.name].join('/')
       dnext.add(key)
       selectedDirSizes.set(key, d.download_size ?? d.size)
     }
@@ -818,17 +821,17 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
             <div v-if="!searchQuery.trim()" class="flex shrink-0 items-center gap-1 border-b border-gray-100 bg-gray-50 px-4 py-1.5 text-xs dark:border-gray-800 dark:bg-gray-850">
               <button
                 class="font-medium text-gray-600 transition-colors hover:text-blue-500 dark:text-gray-300"
-                :class="currentPath.length === 0 ? 'cursor-default text-blue-500' : ''"
+                :class="viewDir.length === 0 ? 'cursor-default text-blue-500' : ''"
                 @click="currentPath = []"
               >
                 根目录
               </button>
-              <template v-for="(part, i) in currentPath" :key="i">
+              <template v-for="(part, i) in viewDir" :key="i">
                 <LucideChevronRight class="h-3 w-3 text-gray-500" />
                 <button
                   class="font-medium text-gray-600 transition-colors hover:text-blue-500 dark:text-gray-300"
-                  :class="i === currentPath.length - 1 ? 'cursor-default text-blue-500' : ''"
-                  @click="currentPath = currentPath.slice(0, i + 1)"
+                  :class="i === viewDir.length - 1 ? 'cursor-default text-blue-500' : ''"
+                  @click="currentPath = viewDir.slice(0, i + 1)"
                 >
                   {{ part }}
                 </button>
@@ -843,15 +846,15 @@ async function handleDownload(files: string[] | null, dirs: string[] | null, lab
                   role="button"
                   tabindex="0"
                   class="flex h-full cursor-pointer items-center gap-2 border-b border-gray-100 px-3 hover:bg-gray-50 focus-visible:bg-gray-50 dark:border-gray-800 dark:hover:bg-gray-800/60"
-                  :class="selectedDirs.has([...currentPath, row.dir.name].join('/')) ? 'bg-blue-50 dark:bg-blue-900/20' : ''"
-                  @click="currentPath = [...currentPath, row.dir.name]"
-                  @keydown.enter.self.prevent="currentPath = [...currentPath, row.dir.name]"
-                  @keydown.space.self.prevent="currentPath = [...currentPath, row.dir.name]"
+                  :class="selectedDirs.has([...viewDir, row.dir.name].join('/')) ? 'bg-blue-50 dark:bg-blue-900/20' : ''"
+                  @click="currentPath = [...viewDir, row.dir.name]"
+                  @keydown.enter.self.prevent="currentPath = [...viewDir, row.dir.name]"
+                  @keydown.space.self.prevent="currentPath = [...viewDir, row.dir.name]"
                 >
                   <input
                     type="checkbox"
                     class="h-3.5 w-3.5 shrink-0 cursor-pointer accent-blue-600"
-                    :checked="selectedDirs.has([...currentPath, row.dir.name].join('/'))"
+                    :checked="selectedDirs.has([...viewDir, row.dir.name].join('/'))"
                     :disabled="row.dir.added + row.dir.modified === 0"
                     :aria-label="`选择目录 ${row.dir.name}`"
                     @click.stop="toggleDir(row.dir.name)"

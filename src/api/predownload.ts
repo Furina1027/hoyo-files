@@ -13,6 +13,8 @@ export interface PredownloadSummary {
 }
 
 export interface PredownloadDirData {
+  /** 客户端附加: 本份结果所属目录 (keepPreviousData 期间区分展示中的数据属于哪个目录) */
+  dir?: string
   dirs: { name: string, added: number, modified: number, deleted: number, size: number, download_size?: number }[]
   files: (PredownloadDiffEntry & { type: 'added' | 'modified' | 'deleted' })[]
   truncated?: boolean
@@ -47,7 +49,7 @@ export function usePredownloadDir(gameId: ComputedRef<string>, tag: Ref<string |
   return useQuery({
     queryKey: computed(() => ['predownload-dir', gameId.value, tag.value, dir.value.join('/'), query.value, kind.value, offset.value] as const),
     enabled: computed(() => !!tag.value),
-    queryFn: ({ queryKey, signal }) => {
+    queryFn: async ({ queryKey, signal }) => {
       const [, game, baseTag, directory, search, changeKind, start] = queryKey
       const params = new URLSearchParams()
       if (baseTag)
@@ -59,7 +61,8 @@ export function usePredownloadDir(gameId: ComputedRef<string>, tag: Ref<string |
       if (changeKind)
         params.set('kind', changeKind)
       params.set('offset', String(start))
-      return fetchJson(`${API_BASE}/api/predownload/${game}?${params}`, signal) as Promise<PredownloadDirData | null>
+      const data = await fetchJson(`${API_BASE}/api/predownload/${game}?${params}`, signal) as PredownloadDirData | null
+      return data ? { ...data, dir: directory } : data
     },
     // 切目录时保留旧列表并显示加载态, 不再整块闪成"加载中"
     placeholderData: keepPreviousData,

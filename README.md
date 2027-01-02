@@ -195,8 +195,16 @@ USM 播放、导出和格式探测会检查本地视频的完整相对路径及�
 │  └─ refresh.mjs        版本刷新 / chunk 组装 / USM 播放与导出
 ├─ pkg_version/          数据仓库（版本清单 / chunk / USM 历史与密钥）
 ├─ start.cmd / stop.cmd  一键启动 / 停止
-└─ scripts/              辅助脚本（H.264 封装测试等）
+└─ scripts/              辅助脚本与测试（test_*.mjs）
 ```
+
+## 测试
+
+- `pnpm test`：纯 Node 单元/契约测试，不依赖本机游戏目录或浏览器，覆盖后端接口/安全、前端缓存与工具函数、以及 USM 播放器（`useUsmPlayer` 三条播放通路、密钥派生、回退、音频状态收敛、重试与资源释放）。
+- `pnpm test:usm`：真实浏览器（无头 Chrome/Edge，CDP 驱动）USM 端到端播放矩阵测试。自动盘点本机游戏目录中可用的 USM，覆盖所有实际存在的「游戏 × 视频格式（VP9/H.264/MPEG-1）× 密钥形态」组合、已知锚点样本，以及强制 `/api/usm-webm` 失败后回退 wasm 流式播放的用例。
+  - 8787 数据服务与 8600 vite 服务已在运行时直接复用；未运行时自动拉起，测试结束只关闭自己拉起的进程。
+  - 游戏根目录默认与 `server/server.mjs` 一致，可用环境变量 `HK4E_GAME_DIR` / `HSR_GAME_DIR` / `NAP_GAME_DIR` / `HYG_GAME_DIR` 或 `--game-dir <game>=<dir>` 覆盖；浏览器路径可用 `CHROME_PATH` 或 `--chrome=<path>` 指定。
+  - 常用选项：`--filter=<子串>`（只跑部分用例）、`--no-start`（禁止自动拉起服务）、`--headed`（显示浏览器窗口）、`--report=<file>`（指定 JSON 报告路径，默认写到系统临时目录）。
 
 ## 常见问题
 
